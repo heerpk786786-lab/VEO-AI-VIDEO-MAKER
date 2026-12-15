@@ -3,9 +3,10 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Base64
-import com.example.R
+import android.util.Log
 import com.example.auth.PhoneSessionStore
 import com.example.core.OperationType
+import com.example.core.configureAppCheck
 import com.example.core.handleFirestoreError
 import com.example.model.AppStats
 import com.example.model.BackupCodeRecord
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -37,15 +39,52 @@ import java.util.Locale
 import java.util.UUID
 
 class UserRepository(
-    private val db: FirebaseFirestore,
+    private val context: Context? = null,
+    private val injectedDb: FirebaseFirestore? = null,
 ) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
+    constructor(db: FirebaseFirestore) : this(context = null, injectedDb = db)
 
     private val secureRandom = SecureRandom()
+
+    @Volatile
+    private var cachedDb: FirebaseFirestore? = injectedDb
+
+    private fun dbOrNull(): FirebaseFirestore? {
+        cachedDb?.let { return it }
+        val appCtx = context?.applicationContext ?: return null
+        return try {
+            configureAppCheck(appCtx)
+            val resId = appCtx.resources.getIdentifier("firestore_database_id", "string", appCtx.packageName)
+            val dbId = if (resId != 0) appCtx.getString(resId) else ""
+            val instance = if (dbId.isNotBlank()) {
+                FirebaseFirestore.getInstance(dbId)
+            } else {
+                FirebaseFirestore.getInstance()
+            }
+            cachedDb = instance
+            instance
+        } catch (t: Throwable) {
+            Log.w("UserRepository", "FirebaseFirestore unavailable: ${t.message}")
+            null
+        }
+    }
+
+    fun getLocalProfile(userId: String): UserProfile {
+        val clean = PhoneSessionStore.normalizePhoneUserId(userId)
+        val ctx = context
+        return if (ctx != null && clean.isNotBlank()) {
+            PhoneSessionStore.getCachedProfile(ctx, clean)
+        } else {
+            val formatted = PhoneSessionStore.formatPhoneForDisplay(clean)
+            UserProfile(
+                id = clean,
+                userId = clean,
+                phoneNumber = formatted,
+                displayName = formatted,
+                dailyQuotaDate = todayDateKey(),
+            )
+        }
+    }
 
     fun todayDateKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
@@ -60,8 +99,7 @@ class UserRepository(
     /**
      * Mobile Number Login / Signup:
      * - Number is the User ID (e.g. "03001234567").
-     * - If already exists in Firestore, loads and returns the exact same old account/plan/quota/backupCode.
-     * - If new, creates a FREE profile under users/{phoneId}.
+     * - Never crashes or blocks login if Firebase/API key/Internet is unavailable on Android 6.0.1.
      */
     suspend fun loginOrCreateByPhone(rawPhone: String): Result<UserProfile> {
         val phoneId = PhoneSessionStore.normalizePhoneUserId(rawPhone)
@@ -69,29 +107,31 @@ class UserRepository(
             return Result.failure(IllegalArgumentException("Sahi Mobile Number likhen (e.g. 0300-1234567)"))
         }
         val formattedPhone = PhoneSessionStore.formatPhoneForDisplay(phoneId)
+        val localProfile = getLocalProfile(phoneId)
+        val db = dbOrNull() ?: return Result.success(localProfile)
         val docPath = "users/$phoneId"
         return try {
-            val userRef = db.collection("users").document(phoneId)
-            val snap = userRef.get().await()
-            val today = todayDateKey()
+            val syncedProfile = withTimeoutOrNull(4500L) {
+                val userRef = db.collection("users").document(phoneId)
+                val snap = userRef.get().await()
+                val today = todayDateKey()
 
-            if (!snap.exists()) {
-                val payload = mapOf(
-                    "userId" to phoneId,
-                    "phoneNumber" to formattedPhone,
-                    "displayName" to formattedPhone,
-                    "email" to "",
-                    "plan" to SubscriptionPlan.FREE.id,
-                    "backupCode" to "",
-                    "dailyQuotaDate" to today,
-                    "dailyVideosUsed" to 0L,
-                    "totalVideosGenerated" to 0L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-                userRef.set(payload).await()
-                incrementGlobalStat("totalUsers")
-                Result.success(
+                if (!snap.exists()) {
+                    val payload = mapOf(
+                        "userId" to phoneId,
+                        "phoneNumber" to formattedPhone,
+                        "displayName" to formattedPhone,
+                        "email" to "",
+                        "plan" to SubscriptionPlan.FREE.id,
+                        "backupCode" to "",
+                        "dailyQuotaDate" to today,
+                        "dailyVideosUsed" to 0L,
+                        "totalVideosGenerated" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    userRef.set(payload).await()
+                    incrementGlobalStat("totalUsers")
                     UserProfile(
                         id = phoneId,
                         userId = phoneId,
@@ -104,28 +144,26 @@ class UserRepository(
                         dailyVideosUsed = 0L,
                         totalVideosGenerated = 0L,
                     )
-                )
-            } else {
-                val existingProfile = snap.toObject(
-                    UserProfile::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ) ?: UserProfile(
-                    id = phoneId,
-                    userId = phoneId,
-                    phoneNumber = formattedPhone,
-                    displayName = formattedPhone,
-                    dailyQuotaDate = today,
-                )
-                if (existingProfile.dailyQuotaDate != today) {
-                    userRef.update(
-                        mapOf(
-                            "dailyQuotaDate" to today,
-                            "dailyVideosUsed" to 0L,
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
-                    ).await()
-                }
-                Result.success(
+                } else {
+                    val existingProfile = snap.toObject(
+                        UserProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ) ?: UserProfile(
+                        id = phoneId,
+                        userId = phoneId,
+                        phoneNumber = formattedPhone,
+                        displayName = formattedPhone,
+                        dailyQuotaDate = today,
+                    )
+                    if (existingProfile.dailyQuotaDate != today) {
+                        userRef.update(
+                            mapOf(
+                                "dailyQuotaDate" to today,
+                                "dailyVideosUsed" to 0L,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    }
                     existingProfile.copy(
                         id = phoneId,
                         userId = phoneId,
@@ -134,13 +172,17 @@ class UserRepository(
                         dailyQuotaDate = today,
                         dailyVideosUsed = if (existingProfile.dailyQuotaDate == today) existingProfile.dailyVideosUsed else 0L,
                     )
-                )
+                }
             }
+            val finalProfile = syncedProfile ?: localProfile
+            context?.let { PhoneSessionStore.saveCachedProfile(it, finalProfile) }
+            Result.success(finalProfile)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath, phoneId)
-            Result.failure(e)
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.WRITE, docPath, phoneId)
+            // Never crash or block login on offline/API-keyless devices
+            Result.success(localProfile)
         }
     }
 
@@ -150,20 +192,26 @@ class UserRepository(
 
     fun observeUserProfile(userId: String): Flow<UserProfile> = flow {
         val uid = requirePhoneUserId(userId)
+        val fallback = getLocalProfile(uid)
+        val db = dbOrNull()
+        if (db == null) {
+            emit(fallback)
+            return@flow
+        }
         val formatted = PhoneSessionStore.formatPhoneForDisplay(uid)
         val path = "users/$uid"
         emitAll(
             db.collection("users").document(uid)
                 .snapshots()
                 .map { snap ->
-                    snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        ?: UserProfile(
-                            id = uid,
-                            userId = uid,
+                    val resolved = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: fallback.copy(
                             phoneNumber = formatted,
                             displayName = formatted,
                             dailyQuotaDate = todayDateKey(),
                         )
+                    context?.let { PhoneSessionStore.saveCachedProfile(it, resolved) }
+                    resolved
                 }
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }
@@ -174,13 +222,18 @@ class UserRepository(
                     if (toLog != null) {
                         handleFirestoreError(toLog, OperationType.GET, path, uid)
                     }
-                    throw error
+                    emit(fallback)
                 }
         )
     }
 
     fun observeMyVideos(userId: String): Flow<List<GeneratedVideoRecord>> = flow {
         val uid = requirePhoneUserId(userId)
+        val db = dbOrNull()
+        if (db == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "users/$uid/videos"
         emitAll(
             db.collection("users").document(uid).collection("videos")
@@ -198,7 +251,7 @@ class UserRepository(
                     if (toLog != null) {
                         handleFirestoreError(toLog, OperationType.LIST, path, uid)
                     }
-                    throw error
+                    emit(emptyList())
                 }
         )
     }
@@ -211,6 +264,21 @@ class UserRepository(
         val docPath = "users/$userId/videos/$videoId"
         return try {
             val uid = requirePhoneUserId(userId)
+            val today = todayDateKey()
+            context?.let { ctx ->
+                val cur = PhoneSessionStore.getCachedProfile(ctx, uid)
+                val nextDaily = if (cur.dailyQuotaDate == today) cur.dailyVideosUsed + 1L else 1L
+                PhoneSessionStore.saveCachedProfile(
+                    ctx,
+                    cur.copy(
+                        dailyQuotaDate = today,
+                        dailyVideosUsed = nextDaily,
+                        totalVideosGenerated = cur.totalVideosGenerated + 1L,
+                    ),
+                )
+            }
+
+            val db = dbOrNull() ?: return Result.success(Unit)
             val safeId = videoId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
 
             val videoPayload = mapOf(
@@ -236,7 +304,6 @@ class UserRepository(
                 .set(videoPayload)
                 .await()
 
-            val today = todayDateKey()
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
             val currentDate = userSnap.getString("dailyQuotaDate").orEmpty()
@@ -256,9 +323,9 @@ class UserRepository(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath, userId)
-            Result.failure(e)
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.CREATE, docPath, userId)
+            Result.success(Unit)
         }
     }
 
@@ -266,16 +333,17 @@ class UserRepository(
         val docPath = "users/$userId/videos/$videoId"
         return try {
             val uid = requirePhoneUserId(userId)
-            db.collection("users").document(uid).collection("videos").document(videoId).delete().await()
             if (localFilePath.isNotBlank()) {
                 try { File(localFilePath).delete() } catch (_: Exception) {}
             }
+            val db = dbOrNull() ?: return Result.success(Unit)
+            db.collection("users").document(uid).collection("videos").document(videoId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath, userId)
-            Result.failure(e)
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.DELETE, docPath, userId)
+            Result.failure(Exception(t.message ?: "Delete failed"))
         }
     }
 
@@ -299,6 +367,9 @@ class UserRepository(
             val cleanTid = transactionId.trim()
             require(cleanSender.length in 7..20) { "Enter a valid sender mobile number (7-20 digits)." }
             require(cleanTid.length in 3..64) { "Enter a valid Transaction / Order ID from SMS." }
+
+            val db = dbOrNull()
+                ?: return Result.failure(IllegalStateException("Internet / Firebase required to submit payment order."))
 
             val screenshotBase64 = compressScreenshotToBase64(screenshotBitmap)
             require(screenshotBase64.length in 10..650_000) { "Screenshot size is out of bounds." }
@@ -327,14 +398,19 @@ class UserRepository(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath, userId)
-            Result.failure(e)
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.CREATE, docPath, userId)
+            Result.failure(Exception(t.message ?: "Submit failed"))
         }
     }
 
     fun observeUserOrders(userId: String): Flow<List<PaymentOrder>> = flow {
         val uid = requirePhoneUserId(userId)
+        val db = dbOrNull()
+        if (db == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "paymentOrders"
         emitAll(
             db.collection("paymentOrders")
@@ -353,14 +429,14 @@ class UserRepository(
                     if (toLog != null) {
                         handleFirestoreError(toLog, OperationType.LIST, path, uid)
                     }
-                    throw error
+                    emit(emptyList())
                 }
         )
     }
 
     // --- Backup / Restore Unique 6-Digit Code System ---
 
-    private suspend fun allocateUniqueBackupCodeForUser(userId: String): Pair<String, Boolean> {
+    private suspend fun allocateUniqueBackupCodeForUser(db: FirebaseFirestore, userId: String): Pair<String, Boolean> {
         val userSnap = db.collection("users").document(userId).get().await()
         val existingCode = userSnap.getString("backupCode").orEmpty().trim()
         if (existingCode.matches(Regex("^[0-9]{6}$"))) {
@@ -380,12 +456,6 @@ class UserRepository(
         throw IllegalStateException("Could not allocate a unique 6-digit backup code. Please retry.")
     }
 
-    /**
-     * Restores a PRO/KING account or transfers a paid plan via a unique 6-Digit Backup Code.
-     * - When [targetPhoneUserId] is null (called from Login screen), returns and logs into the original userId.
-     * - When [targetPhoneUserId] is non-null (called from inside app), restores that PRO/KING plan onto [targetPhoneUserId]
-     *   and updates the code ownership so one code belongs to one active user.
-     */
     suspend fun restoreByBackupCode(
         rawCode: String,
         targetPhoneUserId: String? = null,
@@ -396,6 +466,8 @@ class UserRepository(
         }
         val docPath = "backupCodes/$code"
         return try {
+            val db = dbOrNull()
+                ?: return Result.failure(IllegalStateException("Internet / Firebase required to verify Backup Code."))
             val codeRef = db.collection("backupCodes").document(code)
             val codeSnap = codeRef.get().await()
             if (!codeSnap.exists()) {
@@ -417,7 +489,6 @@ class UserRepository(
                 requirePhoneUserId(targetPhoneUserId)
             }
 
-            // Ensure destination user profile exists first
             val ensured = loginOrCreateByPhone(destinationUserId)
             if (ensured.isFailure) return ensured
             val destProfile = ensured.getOrThrow()
@@ -442,17 +513,17 @@ class UserRepository(
             )
             batch.commit().await()
 
-            Result.success(
-                destProfile.copy(
-                    plan = restoredPlan.id,
-                    backupCode = code,
-                )
+            val updatedProfile = destProfile.copy(
+                plan = restoredPlan.id,
+                backupCode = code,
             )
+            context?.let { PhoneSessionStore.saveCachedProfile(it, updatedProfile) }
+            Result.success(updatedProfile)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath, targetPhoneUserId)
-            Result.failure(e)
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.WRITE, docPath, targetPhoneUserId)
+            Result.failure(Exception(t.message ?: "Restore failed"))
         }
     }
 
@@ -462,11 +533,15 @@ class UserRepository(
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(input.trim().toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        // SHA-256 of the admin passcode
         return digest == "877246cc2ff7da00e5fd4c6c3e57b528740057ff50f0ed4377ec8558d19931a1"
     }
 
     fun observeAllOrdersForAdmin(): Flow<List<PaymentOrder>> = flow {
+        val db = dbOrNull()
+        if (db == null) {
+            emit(emptyList())
+            return@flow
+        }
         val path = "paymentOrders"
         emitAll(
             db.collection("paymentOrders")
@@ -484,12 +559,17 @@ class UserRepository(
                     if (toLog != null) {
                         handleFirestoreError(toLog, OperationType.LIST, path)
                     }
-                    throw error
+                    emit(emptyList())
                 }
         )
     }
 
     fun observeGlobalStats(): Flow<AppStats> = flow {
+        val db = dbOrNull()
+        if (db == null) {
+            emit(AppStats())
+            return@flow
+        }
         val path = "appStats/global"
         emitAll(
             db.collection("appStats").document("global")
@@ -507,7 +587,7 @@ class UserRepository(
                     if (toLog != null) {
                         handleFirestoreError(toLog, OperationType.GET, path)
                     }
-                    throw error
+                    emit(AppStats())
                 }
         )
     }
@@ -515,8 +595,10 @@ class UserRepository(
     suspend fun approveOrder(order: PaymentOrder): Result<String> {
         val orderPath = "paymentOrders/${order.id}"
         return try {
+            val db = dbOrNull()
+                ?: return Result.failure(IllegalStateException("Internet / Firebase required for Admin approval."))
             val uid = requirePhoneUserId(order.userId)
-            val (backupCode, codeAlreadyExistsForUser) = allocateUniqueBackupCodeForUser(uid)
+            val (backupCode, codeAlreadyExistsForUser) = allocateUniqueBackupCodeForUser(db, uid)
 
             val batch = db.batch()
             val codeRef = db.collection("backupCodes").document(backupCode)
@@ -567,15 +649,17 @@ class UserRepository(
             Result.success(backupCode)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, orderPath, order.userId)
-            Result.failure(e)
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.UPDATE, orderPath, order.userId)
+            Result.failure(Exception(t.message ?: "Approve failed"))
         }
     }
 
     suspend fun rejectOrder(order: PaymentOrder, reason: String = "Receipt verification failed"): Result<Unit> {
         val orderPath = "paymentOrders/${order.id}"
         return try {
+            val db = dbOrNull()
+                ?: return Result.failure(IllegalStateException("Internet / Firebase required for Admin rejection."))
             db.collection("paymentOrders").document(order.id)
                 .update(
                     mapOf(
@@ -589,13 +673,14 @@ class UserRepository(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, orderPath, order.userId)
-            Result.failure(e)
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.UPDATE, orderPath, order.userId)
+            Result.failure(Exception(t.message ?: "Reject failed"))
         }
     }
 
     private suspend fun incrementGlobalStat(field: String) {
+        val db = dbOrNull() ?: return
         val statsRef = db.collection("appStats").document("global")
         try {
             val snap = statsRef.get().await()
@@ -617,8 +702,8 @@ class UserRepository(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "appStats/global")
+        } catch (t: Throwable) {
+            handleFirestoreError(t, OperationType.WRITE, "appStats/global")
         }
     }
 

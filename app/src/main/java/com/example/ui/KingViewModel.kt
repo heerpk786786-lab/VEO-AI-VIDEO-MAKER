@@ -17,21 +17,16 @@ import com.example.model.UserProfile
 import com.example.model.VideoQuality
 import com.example.model.ViralTemplate
 import com.example.video.VideoGenerationCoordinator
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 
 private const val TAG = "KingViewModel"
-private const val STOP_TIMEOUT_MS = 5000L
 
 sealed interface DataUiState<out T> {
     data object Loading : DataUiState<Nothing>
@@ -44,44 +39,20 @@ class KingViewModel(
     val currentUserId: String,
 ) : ViewModel() {
 
-    val userProfileState: StateFlow<DataUiState<UserProfile>> = repository.observeUserProfile(currentUserId)
-        .map<UserProfile, DataUiState<UserProfile>> { DataUiState.Success(it) }
-        .catch { error ->
-            val fsErr = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsErr == null && error is CancellationException) throw error
-            val root = fsErr ?: error
-            Log.w(TAG, "Profile observe error", root)
-            emit(DataUiState.Error(root.message ?: "Failed to load profile"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DataUiState.Loading)
+    private val _userProfileState = MutableStateFlow<DataUiState<UserProfile>>(
+        DataUiState.Success(repository.getLocalProfile(currentUserId))
+    )
+    val userProfileState: StateFlow<DataUiState<UserProfile>> = _userProfileState.asStateFlow()
 
-    val myVideosState: StateFlow<DataUiState<List<GeneratedVideoRecord>>> = repository.observeMyVideos(currentUserId)
-        .map<List<GeneratedVideoRecord>, DataUiState<List<GeneratedVideoRecord>>> { DataUiState.Success(it) }
-        .catch { error ->
-            val fsErr = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsErr == null && error is CancellationException) throw error
-            val root = fsErr ?: error
-            Log.w(TAG, "Videos observe error", root)
-            emit(DataUiState.Error(root.message ?: "Failed to load videos"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DataUiState.Loading)
+    private val _myVideosState = MutableStateFlow<DataUiState<List<GeneratedVideoRecord>>>(
+        DataUiState.Success(emptyList())
+    )
+    val myVideosState: StateFlow<DataUiState<List<GeneratedVideoRecord>>> = _myVideosState.asStateFlow()
 
-    val myOrdersState: StateFlow<DataUiState<List<PaymentOrder>>> = repository.observeUserOrders(currentUserId)
-        .map<List<PaymentOrder>, DataUiState<List<PaymentOrder>>> { DataUiState.Success(it) }
-        .catch { error ->
-            val fsErr = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (fsErr == null && error is CancellationException) throw error
-            val root = fsErr ?: error
-            Log.w(TAG, "Orders observe error", root)
-            emit(DataUiState.Error(root.message ?: "Failed to load orders"))
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), DataUiState.Loading)
+    private val _myOrdersState = MutableStateFlow<DataUiState<List<PaymentOrder>>>(
+        DataUiState.Success(emptyList())
+    )
+    val myOrdersState: StateFlow<DataUiState<List<PaymentOrder>>> = _myOrdersState.asStateFlow()
 
     val generationState: StateFlow<GenerationUiState> = VideoGenerationCoordinator.state
 
@@ -97,9 +68,54 @@ class KingViewModel(
     private val _bannerMessage = MutableStateFlow<String?>(null)
     val bannerMessage: StateFlow<String?> = _bannerMessage.asStateFlow()
 
-    init {
+    @Volatile
+    private var cloudSyncStarted = false
+
+    /**
+     * Triggered lazily on explicit user actions (tab switches / generation / payment / restore),
+     * NEVER on app startup, so opening the app never calls Firebase or Internet.
+     */
+    fun syncCloudIfNeeded() {
+        if (cloudSyncStarted) return
+        cloudSyncStarted = true
         viewModelScope.launch {
-            repository.ensureUserProfile(currentUserId)
+            try {
+                repository.ensureUserProfile(currentUserId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "Profile sync skipped: ${t.message}")
+            }
+            launch {
+                repository.observeUserProfile(currentUserId)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Profile observe skipped: ${error.message}")
+                    }
+                    .collect { profile ->
+                        _userProfileState.value = DataUiState.Success(profile)
+                    }
+            }
+            launch {
+                repository.observeMyVideos(currentUserId)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Videos observe skipped: ${error.message}")
+                    }
+                    .collect { videos ->
+                        _myVideosState.value = DataUiState.Success(videos)
+                    }
+            }
+            launch {
+                repository.observeUserOrders(currentUserId)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.w(TAG, "Orders observe skipped: ${error.message}")
+                    }
+                    .collect { orders ->
+                        _myOrdersState.value = DataUiState.Success(orders)
+                    }
+            }
         }
     }
 
@@ -123,6 +139,7 @@ class KingViewModel(
         referenceBitmap: Bitmap?,
         template: ViralTemplate? = null,
     ): Boolean {
+        syncCloudIfNeeded()
         val formatted = PhoneSessionStore.formatPhoneForDisplay(currentUserId)
         val profile = (userProfileState.value as? DataUiState.Success)?.data
             ?: UserProfile(
@@ -184,10 +201,13 @@ class KingViewModel(
     }
 
     fun deleteVideo(record: GeneratedVideoRecord) {
+        syncCloudIfNeeded()
         viewModelScope.launch {
             val res = repository.deleteVideo(currentUserId, record.id, record.localFilePath)
-            if (res.isFailure) {
-                _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to delete video"
+            _bannerMessage.value = if (res.isSuccess) {
+                "Video removed."
+            } else {
+                res.exceptionOrNull()?.localizedMessage ?: "Delete failed"
             }
         }
     }
@@ -200,40 +220,43 @@ class KingViewModel(
         screenshotBitmap: Bitmap?,
         onSuccess: () -> Unit,
     ) {
+        syncCloudIfNeeded()
         if (screenshotBitmap == null) {
-            _bannerMessage.value = "Please upload payment receipt screenshot."
+            _bannerMessage.value = "Please upload your Easypaisa / JazzCash payment receipt screenshot."
             return
         }
-        val formatted = PhoneSessionStore.formatPhoneForDisplay(currentUserId)
+        val profile = (userProfileState.value as? DataUiState.Success)?.data
         viewModelScope.launch {
             val res = repository.submitPaymentOrder(
                 userId = currentUserId,
-                userName = formatted,
+                userName = profile?.phoneNumber.orEmpty().ifBlank { PhoneSessionStore.formatPhoneForDisplay(currentUserId) },
                 requestedPlan = requestedPlan,
                 paymentMethod = paymentMethod,
                 senderNumber = senderNumber,
                 transactionId = transactionId,
                 screenshotBitmap = screenshotBitmap,
             )
-            if (res.isSuccess) {
+            res.onSuccess {
                 _bannerMessage.value = "Order submitted! Waiting for Admin approval."
                 onSuccess()
-            } else {
-                _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to submit order"
+            }.onFailure { err ->
+                _bannerMessage.value = err.localizedMessage ?: "Could not submit order."
             }
         }
     }
 
     fun restorePlanWithBackupCode(
         code: String,
-        onSuccess: () -> Unit = {},
+        onSuccess: () -> Unit,
     ) {
+        syncCloudIfNeeded()
         viewModelScope.launch {
             val res = repository.restoreByBackupCode(
                 rawCode = code,
                 targetPhoneUserId = currentUserId,
             )
             res.onSuccess { restored ->
+                _userProfileState.value = DataUiState.Success(restored)
                 _bannerMessage.value = "${restored.subscriptionPlan.title} restored with Backup Code ${restored.backupCode}!"
                 onSuccess()
             }.onFailure { err ->
@@ -259,16 +282,11 @@ class KingViewModel(
         viewModelScope.launch {
             launch {
                 repository.observeAllOrdersForAdmin()
-                    .map<List<PaymentOrder>, DataUiState<List<PaymentOrder>>> { DataUiState.Success(it) }
                     .catch { error ->
-                        val fsErr = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (fsErr == null && error is CancellationException) throw error
-                        val root = fsErr ?: error
-                        emit(DataUiState.Error(root.message ?: "Admin orders load failed"))
+                        if (error is CancellationException) throw error
+                        _adminOrders.value = DataUiState.Error(error.message ?: "Admin orders load failed")
                     }
-                    .collect { _adminOrders.value = it }
+                    .collect { _adminOrders.value = DataUiState.Success(it) }
             }
             launch {
                 repository.observeGlobalStats()

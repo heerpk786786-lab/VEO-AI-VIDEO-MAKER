@@ -1,12 +1,15 @@
 package com.example
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -62,14 +66,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -83,7 +89,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.auth.PhoneAuthScreen
 import com.example.auth.PhoneSessionStore
-import com.example.core.configureAppCheck
 import com.example.data.UserRepository
 import com.example.model.UserProfile
 import com.example.model.VideoQuality
@@ -108,7 +113,8 @@ import com.example.ui.theme.RoyalObsidian
 import com.example.ui.theme.RoyalSurfaceElevated
 import com.example.ui.theme.SovereignGold
 import com.example.ui.theme.SyedVeoKingTheme
-import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object StudioRoute
@@ -136,12 +142,16 @@ private val TOP_TABS = listOf(
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        try {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            )
+        } catch (_: Throwable) {
+        }
         super.onCreate(savedInstanceState)
 
-        // Mandatory App Check initialization BEFORE setContent, ViewModels, or Firebase operations
-        configureAppCheck(this, intent)
-
+        // Zero network, Firebase, or Veo calls on startup — pure offline-safe Compose UI
         setContent {
             SyedVeoKingTheme {
                 Surface(
@@ -158,8 +168,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppContent() {
     val context = LocalContext.current
+    var showSplash by remember { mutableStateOf(true) }
     var currentPhoneUserId by remember {
         mutableStateOf(PhoneSessionStore.getSavedPhoneUserId(context))
+    }
+
+    LaunchedEffect(Unit) {
+        delay(2000L)
+        showSplash = false
+    }
+
+    if (showSplash) {
+        RoyalSplashScreen()
+        return
     }
 
     val activePhoneId = currentPhoneUserId
@@ -184,6 +205,68 @@ fun AppContent() {
 }
 
 @Composable
+private fun RoyalSplashScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(RoyalObsidian, RoyalNight, RoyalObsidian)
+                )
+            )
+            .padding(32.dp)
+            .testTag("royal_splash_screen"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(128.dp)
+                    .clip(CircleShape)
+                    .border(3.dp, SovereignGold, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_crown_logo_1797328595261),
+                    contentDescription = "SYED VEO KING",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+
+            Text(
+                text = "SYED VEO KING",
+                style = MaterialTheme.typography.displayMedium,
+                color = SovereignGold,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+
+            Text(
+                text = "Veo 3 Fast AI Video Studio",
+                style = MaterialTheme.typography.titleMedium,
+                color = ChampagneGold,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .width(180.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = SovereignGold,
+                trackColor = RoyalSurfaceElevated,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SyedVeoKingMainShell(
     currentUserId: String,
     onLogout: () -> Unit,
@@ -194,10 +277,8 @@ private fun SyedVeoKingMainShell(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
                 KingViewModel(
-                    repository = UserRepository(db),
+                    repository = UserRepository(app.applicationContext),
                     currentUserId = currentUserId,
                 )
             }
@@ -227,6 +308,17 @@ private fun SyedVeoKingMainShell(
     val currentDest = backStackEntry?.destination
     val isTopTab = currentDest?.hasRoute(AboutDeveloperRoute::class) != true &&
         currentDest?.hasRoute(AdminPanelRoute::class) != true
+
+    // Only sync cloud data lazily when user navigates away from the initial Studio Home tab
+    LaunchedEffect(currentDest) {
+        if (currentDest != null &&
+            (currentDest.hasRoute(MyVideosRoute::class) ||
+                currentDest.hasRoute(PlansRoute::class) ||
+                currentDest.hasRoute(SettingsRoute::class))
+        ) {
+            viewModel.syncCloudIfNeeded()
+        }
+    }
 
     var showAdminDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }

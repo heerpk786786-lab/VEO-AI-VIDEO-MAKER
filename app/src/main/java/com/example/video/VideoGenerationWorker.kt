@@ -23,6 +23,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.ai.SmartPromptEngine
 import com.example.ai.SmartPromptPlan
+import com.example.core.configureAppCheck
 import com.example.data.UserRepository
 import com.example.model.ClipProgressItem
 import com.example.model.ClipStage
@@ -30,7 +31,6 @@ import com.example.model.GeneratedVideoRecord
 import com.example.model.GenerationUiState
 import com.example.model.SubscriptionPlan
 import com.example.model.VideoQuality
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -136,6 +136,10 @@ class VideoGenerationWorker(
 
     override suspend fun doWork(): Result {
         ensureNotificationChannel()
+        try {
+            configureAppCheck(applicationContext)
+        } catch (_: Throwable) {
+        }
         try {
             setForeground(getForegroundInfo())
         } catch (e: Exception) {
@@ -341,11 +345,14 @@ class VideoGenerationWorker(
                 templateName = templateName,
             )
 
-            // Persist to Firestore for the logged-in mobile user ID
+            // Persist to local cache & Firestore (when available) for the logged-in mobile user ID
             if (userId.isNotBlank()) {
-                val dbId = applicationContext.getString(R.string.firestore_database_id)
-                val repo = UserRepository(FirebaseFirestore.getInstance(dbId))
-                repo.saveGeneratedVideoAndIncrementQuota(userId, finalVideoId, record)
+                try {
+                    val repo = UserRepository(applicationContext)
+                    repo.saveGeneratedVideoAndIncrementQuota(userId, finalVideoId, record)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Cloud video save skipped cleanly: ${t.message}")
+                }
             }
 
             VideoGenerationCoordinator.showCompletedVideo(record)

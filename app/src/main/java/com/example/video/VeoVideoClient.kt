@@ -48,7 +48,7 @@ class VeoVideoClient {
     ): File? {
         val apiKey = try {
             FirebaseApp.getInstance().options.apiKey.orEmpty()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             ""
         }
         if (apiKey.isBlank()) {

@@ -185,7 +185,7 @@ class SmartPromptEngine {
             )
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.w(TAG, "SmartPromptEngine using deterministic fallback after AI exception: ${e.message}")
             buildFallbackPlan(cleanPrompt, clipCount, deterministicSeed, presetCharacterLock, presetLocationLock)
         }

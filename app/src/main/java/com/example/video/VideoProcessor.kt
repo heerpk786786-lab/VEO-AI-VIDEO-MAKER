@@ -86,7 +86,7 @@ class VideoProcessor(private val context: Context) {
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.d(TAG, "Keyframe model skipped for clip ${clipIndex + 1}: ${e.message}")
             null
         }
