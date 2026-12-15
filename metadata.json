@@ -1,0 +1,6 @@
+{
+  "name": "SYED VEO KING",
+  "description": "Royal dark-and-gold AI Video Generator with Urdu & English smart prompts, reference image consistency, viral templates, plans, and admin approval.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

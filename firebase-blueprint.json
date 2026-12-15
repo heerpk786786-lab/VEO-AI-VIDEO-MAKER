@@ -1,0 +1,113 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User subscription plan and daily video generation quota state",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "User email" },
+        "plan": { "type": "string", "enum": ["FREE", "PRO", "KING"], "description": "Subscription tier" },
+        "dailyQuotaDate": { "type": "string", "description": "Current quota date YYYY-MM-DD" },
+        "dailyVideosUsed": { "type": "integer", "description": "Videos generated today" },
+        "totalVideosGenerated": { "type": "integer", "description": "Lifetime videos generated" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "email", "plan", "dailyQuotaDate", "dailyVideosUsed", "totalVideosGenerated", "createdAt", "updatedAt"]
+    },
+    "GeneratedVideo": {
+      "title": "GeneratedVideo",
+      "description": "Metadata for an AI-generated video stored on device",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "originalPrompt": { "type": "string" },
+        "englishPrompt": { "type": "string" },
+        "durationSeconds": { "type": "integer" },
+        "quality": { "type": "string", "enum": ["FAST", "HD", "ULTRA_HD"] },
+        "targetSizeMb": { "type": "integer" },
+        "actualSizeMb": { "type": "number" },
+        "localFilePath": { "type": "string" },
+        "watermarked": { "type": "boolean" },
+        "seed": { "type": "integer" },
+        "characterDescription": { "type": "string" },
+        "locationDescription": { "type": "string" },
+        "clipCount": { "type": "integer" },
+        "templateName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "originalPrompt", "englishPrompt", "durationSeconds", "quality", "targetSizeMb", "actualSizeMb", "localFilePath", "watermarked", "seed", "characterDescription", "locationDescription", "clipCount", "templateName", "createdAt", "updatedAt"]
+    },
+    "PaymentOrder": {
+      "title": "PaymentOrder",
+      "description": "Easypaisa or JazzCash subscription upgrade verification order",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "requestedPlan": { "type": "string", "enum": ["PRO", "KING"] },
+        "amountPkr": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["EASYPAISA", "JAZZCASH"] },
+        "receiverNumber": { "type": "string" },
+        "senderNumber": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "screenshotBase64": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "userName", "requestedPlan", "amountPkr", "paymentMethod", "receiverNumber", "senderNumber", "transactionId", "screenshotBase64", "status", "adminNote", "createdAt", "updatedAt"]
+    },
+    "AppStats": {
+      "title": "AppStats",
+      "description": "Global platform metrics for Admin Panel",
+      "type": "object",
+      "properties": {
+        "totalUsers": { "type": "integer" },
+        "totalVideos": { "type": "integer" },
+        "totalOrders": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalUsers", "totalVideos", "totalOrders", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized admin UIDs",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "addedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles, active plan, and daily quota counters"
+    },
+    "/users/{userId}/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/GeneratedVideo" },
+      "description": "Generated AI video records scoped to each user"
+    },
+    "/paymentOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/PaymentOrder" },
+      "description": "Easypaisa and JazzCash payment verification orders reviewed by Admin"
+    },
+    "/appStats/{statId}": {
+      "schema": { "$ref": "#/entities/AppStats" },
+      "description": "Global counters document (global)"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Admin role documents"
+    }
+  }
+}

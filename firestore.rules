@@ -1,0 +1,206 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'heerpk786786@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() <= 150 &&
+        data.plan in ['FREE', 'PRO', 'KING'] &&
+        data.dailyQuotaDate is string && data.dailyQuotaDate.size() >= 8 && data.dailyQuotaDate.size() <= 20 &&
+        data.dailyVideosUsed is int && data.dailyVideosUsed >= 0 && data.dailyVideosUsed <= 100000 &&
+        data.totalVideosGenerated is int && data.totalVideosGenerated >= 0 && data.totalVideosGenerated <= 10000000;
+    }
+
+    function isValidVideoRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.originalPrompt is string && data.originalPrompt.size() >= 1 && data.originalPrompt.size() <= 2500 &&
+        data.englishPrompt is string && data.englishPrompt.size() >= 1 && data.englishPrompt.size() <= 3000 &&
+        data.durationSeconds is int && data.durationSeconds >= 20 && data.durationSeconds <= 90 &&
+        data.quality in ['FAST', 'HD', 'ULTRA_HD'] &&
+        data.targetSizeMb is int && data.targetSizeMb >= 1 && data.targetSizeMb <= 100 &&
+        data.actualSizeMb is number && data.actualSizeMb >= 0 && data.actualSizeMb <= 200 &&
+        data.localFilePath is string && data.localFilePath.size() <= 500 &&
+        data.watermarked is bool &&
+        data.seed is int && data.seed >= 0 &&
+        data.characterDescription is string && data.characterDescription.size() <= 2000 &&
+        data.locationDescription is string && data.locationDescription.size() <= 2000 &&
+        data.clipCount is int && data.clipCount >= 1 && data.clipCount <= 20 &&
+        data.templateName is string && data.templateName.size() <= 120;
+    }
+
+    function isValidPaymentOrder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userEmail is string && data.userEmail.size() <= 150 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        ((data.requestedPlan == 'PRO' && data.amountPkr == 499) ||
+         (data.requestedPlan == 'KING' && data.amountPkr == 999)) &&
+        ((data.paymentMethod == 'EASYPAISA' && data.receiverNumber == '03436523646') ||
+         (data.paymentMethod == 'JAZZCASH' && data.receiverNumber == '03076342482')) &&
+        data.senderNumber is string && data.senderNumber.size() >= 7 && data.senderNumber.size() <= 20 &&
+        data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 64 &&
+        data.screenshotBase64 is string && data.screenshotBase64.size() >= 10 && data.screenshotBase64.size() <= 650000 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.adminNote is string && data.adminNote.size() <= 300;
+    }
+
+    function isValidAppStats(data) {
+      return data.totalUsers is int && data.totalUsers >= 0 && data.totalUsers <= 100000000 &&
+        data.totalVideos is int && data.totalVideos >= 0 && data.totalVideos <= 100000000 &&
+        data.totalOrders is int && data.totalOrders >= 0 && data.totalOrders <= 100000000;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().plan == 'FREE' &&
+        incoming().dailyVideosUsed == 0 &&
+        incoming().totalVideosGenerated == 0 &&
+        incoming().keys().hasAll(['userId', 'displayName', 'email', 'plan', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'plan', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'createdAt', 'updatedAt']) &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'dailyQuotaDate', 'dailyVideosUsed', 'updatedAt'])) ||
+          (request.auth.uid == userId &&
+           incoming().plan == existing().plan &&
+           incoming().email == existing().email &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      match /videos/{videoId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(videoId) && (request.auth.uid == userId || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+        allow create: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(videoId) &&
+          request.auth.uid == userId &&
+          incoming().userId == request.auth.uid &&
+          incoming().keys().hasAll(['userId', 'title', 'originalPrompt', 'englishPrompt', 'durationSeconds', 'quality', 'targetSizeMb', 'actualSizeMb', 'localFilePath', 'watermarked', 'seed', 'characterDescription', 'locationDescription', 'clipCount', 'templateName', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'originalPrompt', 'englishPrompt', 'durationSeconds', 'quality', 'targetSizeMb', 'actualSizeMb', 'localFilePath', 'watermarked', 'seed', 'characterDescription', 'locationDescription', 'clipCount', 'templateName', 'createdAt', 'updatedAt']) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          isValidVideoRecord(incoming());
+
+        allow update: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(videoId) &&
+          request.auth.uid == userId &&
+          isValidVideoRecord(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'localFilePath', 'actualSizeMb', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(videoId) && request.auth.uid == userId;
+      }
+    }
+
+    match /paymentOrders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() &&
+        isValidId(orderId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().adminNote == '' &&
+        incoming().keys().hasAll(['userId', 'userEmail', 'userName', 'requestedPlan', 'amountPkr', 'paymentMethod', 'receiverNumber', 'senderNumber', 'transactionId', 'screenshotBase64', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'userEmail', 'userName', 'requestedPlan', 'amountPkr', 'paymentMethod', 'receiverNumber', 'senderNumber', 'transactionId', 'screenshotBase64', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        isValidPaymentOrder(incoming());
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(orderId) &&
+        isValidPaymentOrder(incoming()) &&
+        existing().status == 'PENDING' &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /appStats/{statId} {
+      allow get: if isSignedIn() && statId == 'global';
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        statId == 'global' &&
+        incoming().keys().hasAll(['totalUsers', 'totalVideos', 'totalOrders', 'updatedAt']) &&
+        incoming().keys().hasOnly(['totalUsers', 'totalVideos', 'totalOrders', 'updatedAt']) &&
+        isValidAppStats(incoming()) &&
+        incoming().totalUsers <= 1 &&
+        incoming().totalVideos <= 1 &&
+        incoming().totalOrders <= 1 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+        statId == 'global' &&
+        isValidAppStats(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['totalUsers', 'totalVideos', 'totalOrders', 'updatedAt']) &&
+        incoming().totalUsers >= existing().totalUsers && incoming().totalUsers <= existing().totalUsers + 1 &&
+        incoming().totalVideos >= existing().totalVideos && incoming().totalVideos <= existing().totalVideos + 1 &&
+        incoming().totalOrders >= existing().totalOrders && incoming().totalOrders <= existing().totalOrders + 1 &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow delete: if false;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(adminUid) &&
+        incoming().keys().hasAll(['email', 'addedBy', 'createdAt']) &&
+        incoming().keys().hasOnly(['email', 'addedBy', 'createdAt']) &&
+        incoming().email is string && incoming().email.size() <= 150 &&
+        incoming().addedBy is string && incoming().addedBy.size() <= 128 &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+  }
+}

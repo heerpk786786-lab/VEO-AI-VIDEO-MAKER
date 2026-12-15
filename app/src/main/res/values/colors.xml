@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="royal_obsidian">#FF080B12</color>
+    <color name="royal_surface">#FF111521</color>
+    <color name="royal_gold">#FFF5C451</color>
+    <color name="royal_gold_deep">#FFD4AF37</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
