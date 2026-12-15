@@ -214,26 +214,31 @@ fun RoyalExoVideoPlayer(
     val context = LocalContext.current
     var playbackError by remember(filePath) { mutableStateOf<String?>(null) }
     val exoPlayer = remember(filePath) {
-        ExoPlayer.Builder(context).build().apply {
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    playbackError = "Video playback issue on device (${error.errorCodeName})"
-                }
-            })
-            val uri = Uri.fromFile(File(filePath))
-            setMediaItem(MediaItem.fromUri(uri))
-            repeatMode = Player.REPEAT_MODE_ONE
-            playWhenReady = true
-            prepare()
+        try {
+            ExoPlayer.Builder(context).build().apply {
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        playbackError = "Video playback issue on device (${error.errorCodeName})"
+                    }
+                })
+                val uri = Uri.fromFile(File(filePath))
+                setMediaItem(MediaItem.fromUri(uri))
+                repeatMode = Player.REPEAT_MODE_ONE
+                playWhenReady = true
+                prepare()
+            }
+        } catch (t: Throwable) {
+            playbackError = "Video player unavailable on this device (${t.localizedMessage ?: "codec error"})"
+            null
         }
     }
 
     DisposableEffect(exoPlayer) {
         onDispose {
             try {
-                exoPlayer.stop()
-                exoPlayer.release()
-            } catch (_: Exception) {}
+                exoPlayer?.stop()
+                exoPlayer?.release()
+            } catch (_: Throwable) {}
         }
     }
 
@@ -245,7 +250,7 @@ fun RoyalExoVideoPlayer(
             .background(RoyalNight)
             .border(1.5.dp, SovereignGold.copy(alpha = 0.75f), RoundedCornerShape(20.dp)),
     ) {
-        if (playbackError != null) {
+        if (playbackError != null || exoPlayer == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -253,7 +258,7 @@ fun RoyalExoVideoPlayer(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = playbackError.orEmpty(),
+                    text = playbackError ?: "Unable to initialize video player.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = ChampagneGold,
                 )

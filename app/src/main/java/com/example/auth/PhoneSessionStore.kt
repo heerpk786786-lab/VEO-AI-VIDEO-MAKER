@@ -1,8 +1,11 @@
 package com.example.auth
 
 import android.content.Context
+import com.example.model.GeneratedVideoRecord
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -84,6 +87,86 @@ object PhoneSessionStore {
                 dailyQuotaDate = today,
             )
         }
+    }
+
+    fun saveLocalVideo(context: Context, phoneUserId: String, record: GeneratedVideoRecord) {
+        try {
+            val current = getLocalVideos(context, phoneUserId).filterNot { it.id == record.id }
+            val updated = listOf(record) + current
+            writeLocalVideos(context, phoneUserId, updated)
+        } catch (_: Throwable) {}
+    }
+
+    fun deleteLocalVideo(context: Context, phoneUserId: String, videoId: String) {
+        try {
+            val updated = getLocalVideos(context, phoneUserId).filterNot { it.id == videoId }
+            writeLocalVideos(context, phoneUserId, updated)
+        } catch (_: Throwable) {}
+    }
+
+    fun getLocalVideos(context: Context, phoneUserId: String): List<GeneratedVideoRecord> {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString("videos_$phoneUserId", "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            val out = mutableListOf<GeneratedVideoRecord>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                out.add(
+                    GeneratedVideoRecord(
+                        id = obj.optString("id"),
+                        userId = obj.optString("userId", phoneUserId),
+                        title = obj.optString("title", "Royal AI Video"),
+                        originalPrompt = obj.optString("originalPrompt"),
+                        englishPrompt = obj.optString("englishPrompt"),
+                        durationSeconds = obj.optLong("durationSeconds", 30L),
+                        quality = obj.optString("quality", "HD"),
+                        targetSizeMb = obj.optLong("targetSizeMb", 25L),
+                        actualSizeMb = obj.optDouble("actualSizeMb", 0.0),
+                        localFilePath = obj.optString("localFilePath"),
+                        watermarked = obj.optBoolean("watermarked", true),
+                        seed = obj.optLong("seed", 0L),
+                        characterDescription = obj.optString("characterDescription"),
+                        locationDescription = obj.optString("locationDescription"),
+                        clipCount = obj.optLong("clipCount", 1L),
+                        templateName = obj.optString("templateName"),
+                    )
+                )
+            }
+            out
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun writeLocalVideos(context: Context, phoneUserId: String, list: List<GeneratedVideoRecord>) {
+        val arr = JSONArray()
+        list.take(50).forEach { r ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", r.id)
+                    put("userId", r.userId)
+                    put("title", r.title)
+                    put("originalPrompt", r.originalPrompt)
+                    put("englishPrompt", r.englishPrompt)
+                    put("durationSeconds", r.durationSeconds)
+                    put("quality", r.quality)
+                    put("targetSizeMb", r.targetSizeMb)
+                    put("actualSizeMb", r.actualSizeMb)
+                    put("localFilePath", r.localFilePath)
+                    put("watermarked", r.watermarked)
+                    put("seed", r.seed)
+                    put("characterDescription", r.characterDescription)
+                    put("locationDescription", r.locationDescription)
+                    put("clipCount", r.clipCount)
+                    put("templateName", r.templateName)
+                }
+            )
+        }
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("videos_$phoneUserId", arr.toString())
+            .apply()
     }
 
     /**

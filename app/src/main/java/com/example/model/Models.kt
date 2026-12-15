@@ -255,4 +255,8 @@ sealed interface GenerationUiState {
     data class Completed(
         val video: GeneratedVideoRecord,
     ) : GenerationUiState
+
+    data class Error(
+        val message: String,
+    ) : GenerationUiState
 }

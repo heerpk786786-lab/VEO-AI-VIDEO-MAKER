@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.util.Base64
 import android.util.Log
 import com.example.auth.PhoneSessionStore
@@ -51,6 +52,11 @@ class UserRepository(
 
     private fun dbOrNull(): FirebaseFirestore? {
         cachedDb?.let { return it }
+        // gRPC AndroidChannelBuilder calls ConnectivityManager.registerDefaultNetworkCallback (API 24+),
+        // which throws NoSuchMethodError on Android 5.0-6.0.1 (API 21-23) background threads.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return null
+        }
         val appCtx = context?.applicationContext ?: return null
         return try {
             configureAppCheck(appCtx)
@@ -229,9 +235,10 @@ class UserRepository(
 
     fun observeMyVideos(userId: String): Flow<List<GeneratedVideoRecord>> = flow {
         val uid = requirePhoneUserId(userId)
+        val localVideos = context?.let { PhoneSessionStore.getLocalVideos(it, uid) } ?: emptyList()
         val db = dbOrNull()
         if (db == null) {
-            emit(emptyList())
+            emit(localVideos)
             return@flow
         }
         val path = "users/$uid/videos"
@@ -239,8 +246,9 @@ class UserRepository(
             db.collection("users").document(uid).collection("videos")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(GeneratedVideoRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val cloud = snap.toObjects(GeneratedVideoRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    if (cloud.isNotEmpty()) cloud else localVideos
                 }
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }
@@ -251,7 +259,7 @@ class UserRepository(
                     if (toLog != null) {
                         handleFirestoreError(toLog, OperationType.LIST, path, uid)
                     }
-                    emit(emptyList())
+                    emit(localVideos)
                 }
         )
     }
@@ -266,6 +274,7 @@ class UserRepository(
             val uid = requirePhoneUserId(userId)
             val today = todayDateKey()
             context?.let { ctx ->
+                PhoneSessionStore.saveLocalVideo(ctx, uid, record)
                 val cur = PhoneSessionStore.getCachedProfile(ctx, uid)
                 val nextDaily = if (cur.dailyQuotaDate == today) cur.dailyVideosUsed + 1L else 1L
                 PhoneSessionStore.saveCachedProfile(
@@ -333,6 +342,7 @@ class UserRepository(
         val docPath = "users/$userId/videos/$videoId"
         return try {
             val uid = requirePhoneUserId(userId)
+            context?.let { PhoneSessionStore.deleteLocalVideo(it, uid, videoId) }
             if (localFilePath.isNotBlank()) {
                 try { File(localFilePath).delete() } catch (_: Exception) {}
             }

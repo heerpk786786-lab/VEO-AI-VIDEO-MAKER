@@ -93,6 +93,7 @@ import com.example.ui.components.formatMmSs
 import com.example.ui.components.shareVideoFile
 import com.example.ui.theme.AntiqueBronze
 import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.CrimsonRoyal
 import com.example.ui.theme.EmeraldRoyal
 import com.example.ui.theme.EmeraldSurface
 import com.example.ui.theme.GoldBorderSubtle
@@ -170,6 +171,13 @@ fun StudioScreen(
                         state = generationState,
                         onCreateAnother = onResetToIdle,
                         onShare = { shareVideoFile(context, generationState.video.localFilePath, generationState.video.title) },
+                    )
+                }
+
+                is GenerationUiState.Error -> {
+                    GenerationErrorCard(
+                        message = generationState.message,
+                        onRetry = onResetToIdle,
                     )
                 }
 
@@ -909,6 +917,56 @@ private fun CompletedVideoCard(
                 Icon(Icons.Filled.Refresh, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("New Video", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenerationErrorCard(
+    message: String,
+    onRetry: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = RoyalSurface),
+        border = BorderStroke(1.5.dp, CrimsonRoyal),
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("generation_error_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "Veo Video Generation Stopped",
+                style = MaterialTheme.typography.headlineMedium,
+                color = SovereignGold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = IvoryText,
+                textAlign = TextAlign.Center,
+            )
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SovereignGold,
+                    contentColor = RoyalObsidian,
+                ),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("error_retry_button"),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Back to Studio", fontWeight = FontWeight.Bold)
             }
         }
     }

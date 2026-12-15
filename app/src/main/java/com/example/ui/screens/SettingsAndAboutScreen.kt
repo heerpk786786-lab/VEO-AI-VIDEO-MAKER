@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.UserProfile
 import com.example.ui.components.KingIcons
@@ -435,12 +436,12 @@ fun SettingsMenuScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "SYED VEO KING v1.0",
+                    text = "SYED VEO KING v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MutedSilver.copy(alpha = 0.7f),
                 )
                 Text(
-                    text = "Google Veo 3 Fast Architecture • Uptodown Edition",
+                    text = "Google Veo 3 Fast Architecture • Android 6.0.1 Edition",
                     style = MaterialTheme.typography.labelSmall,
                     color = MutedSilver.copy(alpha = 0.5f),
                 )

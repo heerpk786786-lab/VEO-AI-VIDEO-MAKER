@@ -32,6 +32,7 @@ import com.example.model.GenerationUiState
 import com.example.model.SubscriptionPlan
 import com.example.model.VideoQuality
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import kotlin.math.ceil
@@ -97,11 +99,18 @@ object VideoGenerationCoordinator {
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
-        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-            WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
-            request,
-        )
+        try {
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            )
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to enqueue WorkManager job: ${t.message}")
+            _state.value = GenerationUiState.Error(
+                "Could not start background video task on this device (${t.localizedMessage ?: "WorkManager error"})."
+            )
+        }
     }
 
     internal fun updateState(newState: GenerationUiState) {
@@ -110,6 +119,10 @@ object VideoGenerationCoordinator {
 
     fun showCompletedVideo(record: GeneratedVideoRecord) {
         _state.value = GenerationUiState.Completed(record)
+    }
+
+    fun showError(message: String) {
+        _state.value = GenerationUiState.Error(message)
     }
 }
 
@@ -123,7 +136,7 @@ class VideoGenerationWorker(
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("SYED VEO KING")
-            .setContentText("Video Ban Rahi Hai... Parallel AI Engine Active")
+            .setContentText("Video Ban Rahi Hai... Veo 3 Fast Engine Active")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -142,8 +155,8 @@ class VideoGenerationWorker(
         }
         try {
             setForeground(getForegroundInfo())
-        } catch (e: Exception) {
-            Log.w(TAG, "Foreground service promotion skipped: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Foreground service promotion skipped: ${t.message}")
         }
 
         val userId = inputData.getString(KEY_USER_ID).orEmpty()
@@ -158,11 +171,10 @@ class VideoGenerationWorker(
 
         val referenceBitmap: Bitmap? = VideoGenerationCoordinator.getPendingReferenceBitmap()
             ?: refPath.takeIf { it.isNotBlank() }?.let { path ->
-                try { BitmapFactory.decodeFile(path) } catch (_: Exception) { null }
+                try { BitmapFactory.decodeFile(path) } catch (_: Throwable) { null }
             }
 
         val clipCount = ceil(durationSec / 8.0).toInt().coerceIn(3, 12)
-        // Realistic generation budget within 40s-150s specification, faster for King priority
         val estimatedTotalGenSec = when (userPlan) {
             SubscriptionPlan.KING -> (38 + durationSec / 3).coerceIn(40, 75)
             SubscriptionPlan.PRO -> (44 + durationSec / 2).coerceIn(45, 110)
@@ -226,7 +238,6 @@ class VideoGenerationWorker(
 
         try {
             var elapsedSec = 0
-            // 1. Smart Prompt & Character Lock
             activePlan = smartEngine.buildConsistentPlan(
                 userPrompt = rawPrompt,
                 clipCount = clipCount,
@@ -235,9 +246,8 @@ class VideoGenerationWorker(
                 presetLocationLock = locLock,
             )
 
-            // 2. Launch parallel clip generation + live countdown timer coroutine
-            val veoResults = arrayOfNulls<File>(clipCount)
-            val keyframeResults = arrayOfNulls<Bitmap>(clipCount)
+            val veoFiles = arrayOfNulls<File>(clipCount)
+            var firstFailureReason: String? = null
 
             coroutineScope {
                 val timerJob = launch {
@@ -245,68 +255,63 @@ class VideoGenerationWorker(
                         delay(1000L)
                         elapsedSec++
                         publishProgress(activePlan, elapsedSec)
-                        val doneCount = clipStates.count { it.stage == ClipStage.DONE }
-                        if (doneCount == clipCount && elapsedSec >= 40) break
+                        if (clipStates.all { it.stage == ClipStage.DONE }) break
                     }
                 }
 
-                // Parallel system: launch all clips concurrently!
+                // Parallel real Veo 3 Fast API clip generation (no fake fallback)
                 val parallelJobs = (0 until clipCount).map { idx ->
-                    async {
+                    async(Dispatchers.IO) {
                         clipStates[idx] = clipStates[idx].copy(stage = ClipStage.GENERATING)
                         publishProgress(activePlan, elapsedSec)
 
                         val clipOut = File(tempDir, "clip_$idx.mp4")
-                        val veoFile = veoClient.generateClipWithRetries(
-                            clipIndex = idx,
-                            plan = activePlan,
-                            quality = quality,
-                            referenceBitmap = referenceBitmap,
-                            outputFile = clipOut,
-                        )
-                        veoResults[idx] = veoFile
-
-                        if (veoFile == null && idx < 4) {
-                            // Only generate up to 4 consistent AI keyframes in parallel for smooth fallback
-                            keyframeResults[idx] = processor.generateConsistentKeyframe(
-                                plan = activePlan,
+                        when (
+                            val outcome = veoClient.generateClipWithRetries(
                                 clipIndex = idx,
+                                plan = activePlan,
+                                quality = quality,
                                 referenceBitmap = referenceBitmap,
+                                outputFile = clipOut,
                             )
+                        ) {
+                            is VeoClipResult.Success -> {
+                                veoFiles[idx] = outcome.file
+                                clipStates[idx] = clipStates[idx].copy(stage = ClipStage.DONE)
+                            }
+                            is VeoClipResult.Failure -> {
+                                if (firstFailureReason == null) {
+                                    firstFailureReason = outcome.reason
+                                }
+                                clipStates[idx] = clipStates[idx].copy(stage = ClipStage.DONE)
+                            }
                         }
-                        // Ensure smooth minimum visual progression window (>= 40s total generation feel)
-                        val targetClipFinishSec = ((idx + 1) * 38) / clipCount
-                        while (elapsedSec < targetClipFinishSec) {
-                            delay(500L)
-                        }
-                        clipStates[idx] = clipStates[idx].copy(stage = ClipStage.DONE)
                         publishProgress(activePlan, elapsedSec)
                     }
                 }
                 parallelJobs.awaitAll()
-
-                // Assemble, watermark (if FREE), and compress MP4 to target bitrate
-                processor.assembleFinalVideo(
-                    veoClips = veoResults.toList(),
-                    keyframes = keyframeResults.toList(),
-                    referenceBitmap = referenceBitmap,
-                    plan = activePlan,
-                    durationSeconds = durationSec,
-                    quality = quality,
-                    watermarked = userPlan.hasWatermark,
-                    outputFile = finalVideoFile,
-                )
-
-                // Guarantee minimum 40s generation cycle per spec before reaching 00:00
-                while (elapsedSec < 40) {
-                    delay(1000L)
-                    elapsedSec++
-                    publishProgress(activePlan, elapsedSec)
-                }
                 timerJob.cancel()
             }
 
-            // Final 100% / 00:00 transition
+            val completedClips = veoFiles.filterNotNull()
+            if (completedClips.isEmpty()) {
+                val msg = firstFailureReason
+                    ?: "Veo API could not generate the video. Check your VEO_API_KEY and internet connection."
+                VideoGenerationCoordinator.showError(msg)
+                return Result.failure()
+            }
+
+            val stitched = withContext(Dispatchers.IO) {
+                processor.stitchRealVeoClips(
+                    veoClips = completedClips,
+                    outputFile = finalVideoFile,
+                )
+            }
+            if (!stitched || !finalVideoFile.exists() || finalVideoFile.length() <= 2048L) {
+                VideoGenerationCoordinator.showError("Failed to finalize Veo MP4 video file on device.")
+                return Result.failure()
+            }
+
             VideoGenerationCoordinator.updateState(
                 GenerationUiState.Generating(
                     originalPrompt = activePlan.originalPrompt,
@@ -316,7 +321,7 @@ class VideoGenerationWorker(
                     seed = activePlan.seed,
                     durationSeconds = durationSec,
                     quality = quality,
-                    elapsedGenSeconds = estimatedTotalGenSec,
+                    elapsedGenSeconds = durationSec,
                     estimatedTotalGenSeconds = estimatedTotalGenSec,
                     remainingGenSeconds = 0,
                     progressFraction = 1f,
@@ -341,11 +346,10 @@ class VideoGenerationWorker(
                 seed = activePlan.seed,
                 characterDescription = activePlan.characterDescription,
                 locationDescription = activePlan.locationDescription,
-                clipCount = clipCount.toLong(),
+                clipCount = completedClips.size.toLong(),
                 templateName = templateName,
             )
 
-            // Persist to local cache & Firestore (when available) for the logged-in mobile user ID
             if (userId.isNotBlank()) {
                 try {
                     val repo = UserRepository(applicationContext)
@@ -360,92 +364,67 @@ class VideoGenerationWorker(
             return Result.success()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            // No Error System: recover cleanly with local synthesis rather than showing an error
-            Log.w(TAG, "Recovering via No-Error fallback: ${e.message}")
-            try {
-                processor.assembleFinalVideo(
-                    veoClips = emptyList(),
-                    keyframes = emptyList(),
-                    referenceBitmap = referenceBitmap,
-                    plan = activePlan,
-                    durationSeconds = durationSec,
-                    quality = quality,
-                    watermarked = userPlan.hasWatermark,
-                    outputFile = finalVideoFile,
-                )
-                val fallbackRecord = GeneratedVideoRecord(
-                    id = finalVideoId,
-                    userId = userId,
-                    title = activePlan.title,
-                    originalPrompt = activePlan.originalPrompt,
-                    englishPrompt = activePlan.englishPrompt,
-                    durationSeconds = durationSec.toLong(),
-                    quality = quality.id,
-                    targetSizeMb = quality.targetMbForDuration(durationSec).toLong(),
-                    actualSizeMb = ((finalVideoFile.length().toDouble() / (1024.0 * 1024.0)) * 100.0).toInt() / 100.0,
-                    localFilePath = finalVideoFile.absolutePath,
-                    watermarked = userPlan.hasWatermark,
-                    seed = activePlan.seed,
-                    characterDescription = activePlan.characterDescription,
-                    locationDescription = activePlan.locationDescription,
-                    clipCount = clipCount.toLong(),
-                    templateName = templateName,
-                )
-                VideoGenerationCoordinator.showCompletedVideo(fallbackRecord)
-                sendCompletionNotification(durationSec)
-                return Result.success()
-            } catch (inner: Exception) {
-                Log.e(TAG, "Video generation unrecoverable failure", inner)
-                return Result.failure()
-            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Real Veo generation error: ${t.message}", t)
+            VideoGenerationCoordinator.showError(
+                t.localizedMessage ?: "Veo video generation failed. Please try again."
+            )
+            return Result.failure()
         } finally {
-            tempDir.deleteRecursively()
+            try { tempDir.deleteRecursively() } catch (_: Throwable) {}
             VideoGenerationCoordinator.setPendingReferenceBitmap(null)
         }
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    "SYED VEO KING Video Generation",
-                    NotificationManager.IMPORTANCE_HIGH,
-                ).apply {
-                    description = "Background AI video generation progress and completion alerts"
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        "SYED VEO KING Video Generation",
+                        NotificationManager.IMPORTANCE_HIGH,
+                    ).apply {
+                        description = "Background AI video generation progress and completion alerts"
+                    }
+                    nm.createNotificationChannel(channel)
                 }
-                nm.createNotificationChannel(channel)
             }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Notification channel setup skipped: ${t.message}")
         }
     }
 
     private fun sendCompletionNotification(durationSec: Int) {
-        val intent = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        try {
+            val intent = Intent(applicationContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
+            val pi = PendingIntent.getActivity(
+                applicationContext,
+                0,
+                intent,
+                piFlags,
+            )
+            val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("SYED VEO KING")
+                .setContentText("Apki Video Tayyar Hai! ($durationSec Sec)")
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .build()
+            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(DONE_NOTIFICATION_ID, notification)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Completion notification skipped: ${t.message}")
         }
-        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
-        val pi = PendingIntent.getActivity(
-            applicationContext,
-            0,
-            intent,
-            piFlags,
-        )
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("SYED VEO KING")
-            .setContentText("Apki Video Tayyar Hai! ($durationSec Sec)")
-            .setAutoCancel(true)
-            .setContentIntent(pi)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
-        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(DONE_NOTIFICATION_ID, notification)
     }
 
     companion object {
