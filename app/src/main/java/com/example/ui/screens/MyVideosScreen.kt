@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -45,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.GeneratedVideoRecord
 import com.example.ui.DataUiState
+import com.example.ui.components.KingIcons
 import com.example.ui.components.RoyalSectionTitle
 import com.example.ui.components.shareVideoFile
 import com.example.ui.theme.ChampagneGold
@@ -116,7 +116,7 @@ fun MyVideosScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Movie,
+                                    imageVector = KingIcons.Movie,
                                     contentDescription = null,
                                     tint = SovereignGold.copy(alpha = 0.7f),
                                     modifier = Modifier.size(56.dp),

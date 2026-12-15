@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,16 +18,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
@@ -35,6 +39,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +66,7 @@ import com.example.model.AppStats
 import com.example.model.OrderStatus
 import com.example.model.PaymentOrder
 import com.example.ui.DataUiState
+import com.example.ui.components.KingIcons
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CrimsonRoyal
@@ -82,6 +89,9 @@ fun AdminPanelScreen(
     onBack: () -> Unit,
 ) {
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var selectedFilter by remember { mutableStateOf<OrderStatus?>(null) }
+
+    BackHandler(onBack = onBack)
 
     if (previewBitmap != null) {
         Dialog(onDismissRequest = { previewBitmap = null }) {
@@ -122,7 +132,9 @@ fun AdminPanelScreen(
         Column(
             modifier = Modifier
                 .widthIn(max = 680.dp)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
         ) {
             Row(
                 modifier = Modifier
@@ -171,7 +183,7 @@ fun AdminPanelScreen(
                 AdminStatTile("Total Orders", globalStats.totalOrders.toString(), Modifier.weight(1f))
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             when (ordersState) {
                 is DataUiState.Loading -> {
@@ -198,19 +210,56 @@ fun AdminPanelScreen(
                 }
 
                 is DataUiState.Success -> {
-                    val orders = ordersState.data
+                    val allOrders = ordersState.data
+                    val pendingCount = allOrders.count { OrderStatus.fromRaw(it.status) == OrderStatus.PENDING }
+                    val approvedCount = allOrders.count { OrderStatus.fromRaw(it.status) == OrderStatus.APPROVED }
+                    val rejectedCount = allOrders.count { OrderStatus.fromRaw(it.status) == OrderStatus.REJECTED }
+                    val orders = if (selectedFilter == null) {
+                        allOrders
+                    } else {
+                        allOrders.filter { OrderStatus.fromRaw(it.status) == selectedFilter }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val filters = listOf(
+                            null to "All (${allOrders.size})",
+                            OrderStatus.PENDING to "Pending ($pendingCount)",
+                            OrderStatus.APPROVED to "Approved ($approvedCount)",
+                            OrderStatus.REJECTED to "Rejected ($rejectedCount)",
+                        )
+                        filters.forEach { (status, label) ->
+                            FilterChip(
+                                selected = selectedFilter == status,
+                                onClick = { selectedFilter = status },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = RoyalSurfaceElevated,
+                                    labelColor = ChampagneGold,
+                                    selectedContainerColor = SovereignGold,
+                                    selectedLabelColor = RoyalObsidian,
+                                ),
+                            )
+                        }
+                    }
+
                     if (orders.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                                    imageVector = KingIcons.AutoMirroredReceiptLong,
                                     contentDescription = null,
                                     tint = SovereignGold.copy(alpha = 0.6f),
                                     modifier = Modifier.size(48.dp),
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "No Payment Orders Yet",
+                                    text = if (allOrders.isEmpty()) "No Payment Orders Yet" else "No Orders in This Filter",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = SovereignGold,
                                 )

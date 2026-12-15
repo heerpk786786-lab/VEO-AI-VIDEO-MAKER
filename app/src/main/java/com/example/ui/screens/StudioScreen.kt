@@ -3,10 +3,10 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,16 +36,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SlowMotionVideo
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -93,6 +87,7 @@ import com.example.model.GenerationUiState
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
 import com.example.model.VideoQuality
+import com.example.ui.components.KingIcons
 import com.example.ui.components.RoyalExoVideoPlayer
 import com.example.ui.components.formatMmSs
 import com.example.ui.components.shareVideoFile
@@ -131,6 +126,15 @@ fun StudioScreen(
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = {},
+    )
+
+    val legacyPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = { uri: Uri? ->
+            if (uri != null) {
+                referenceBitmap = decodeUriToBitmap(context, uri)
+            }
+        },
     )
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -278,7 +282,7 @@ fun StudioScreen(
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Filled.AutoAwesome,
+                                        imageVector = KingIcons.AutoAwesome,
                                         contentDescription = null,
                                         tint = ImperialGold,
                                         modifier = Modifier.size(16.dp),
@@ -324,9 +328,17 @@ fun StudioScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        try {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        } catch (_: Exception) {
+                                            try {
+                                                legacyPhotoPickerLauncher.launch("image/*")
+                                            } catch (_: Exception) {
+                                                Toast.makeText(context, "Gallery picker unavailable", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     },
                                     border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.75f)),
                                     shape = RoundedCornerShape(14.dp),
@@ -336,7 +348,7 @@ fun StudioScreen(
                                         .testTag("reference_image_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.AddPhotoAlternate,
+                                        imageVector = KingIcons.AddPhotoAlternate,
                                         contentDescription = "Upload Reference Image",
                                         tint = SovereignGold,
                                     )
@@ -392,7 +404,7 @@ fun StudioScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Shield,
+                                            imageVector = KingIcons.Shield,
                                             contentDescription = null,
                                             tint = EmeraldRoyal,
                                             modifier = Modifier.size(18.dp),
@@ -426,7 +438,7 @@ fun StudioScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Filled.Timer,
+                                        imageVector = KingIcons.Timer,
                                         contentDescription = null,
                                         tint = SovereignGold,
                                         modifier = Modifier.size(18.dp),
@@ -570,7 +582,7 @@ fun StudioScreen(
                         shape = RoundedCornerShape(18.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MovieCreation,
+                            imageVector = KingIcons.MovieCreation,
                             contentDescription = null,
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -744,7 +756,7 @@ private fun GeneratingDashboardCard(state: GenerationUiState.Generating) {
                                         strokeWidth = 2.dp,
                                     )
                                     else -> Icon(
-                                        imageVector = Icons.Filled.SlowMotionVideo,
+                                        imageVector = KingIcons.SlowMotionVideo,
                                         contentDescription = null,
                                         tint = MutedSilver,
                                         modifier = Modifier.size(14.dp),
@@ -904,15 +916,22 @@ private fun CompletedVideoCard(
 
 private fun decodeUriToBitmap(context: android.content.Context, uri: Uri): Bitmap? {
     return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                decoder.isMutableRequired = true
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
         }
+        var sampleSize = 1
+        while (boundsOpts.outWidth / sampleSize > 1080 || boundsOpts.outHeight / sampleSize > 1080) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: return null
+        if (decoded.isMutable) decoded else decoded.copy(Bitmap.Config.ARGB_8888, true)
     } catch (_: Exception) {
         null
     }

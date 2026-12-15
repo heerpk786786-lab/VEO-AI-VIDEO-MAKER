@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.BorderStroke
@@ -28,8 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -87,6 +89,7 @@ fun RoyalCrownTopBar(
     plan: SubscriptionPlan,
     remainingToday: Int,
     onPlanClick: () -> Unit,
+    onOpenSideMenu: () -> Unit,
     onHiddenAdminTrigger: () -> Unit,
 ) {
     var tapCount by remember { mutableStateOf(0) }
@@ -101,10 +104,23 @@ fun RoyalCrownTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            IconButton(
+                onClick = onOpenSideMenu,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("open_side_menu_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = "Open Side Menu",
+                    tint = SovereignGold,
+                )
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -168,7 +184,7 @@ fun RoyalCrownTopBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.WorkspacePremium,
+                        imageVector = KingIcons.WorkspacePremium,
                         contentDescription = "Active Plan",
                         tint = SovereignGold,
                         modifier = Modifier.size(16.dp),
@@ -196,8 +212,14 @@ fun RoyalExoVideoPlayer(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    var playbackError by remember(filePath) { mutableStateOf<String?>(null) }
     val exoPlayer = remember(filePath) {
         ExoPlayer.Builder(context).build().apply {
+            addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    playbackError = "Video playback issue on device (${error.errorCodeName})"
+                }
+            })
             val uri = Uri.fromFile(File(filePath))
             setMediaItem(MediaItem.fromUri(uri))
             repeatMode = Player.REPEAT_MODE_ONE
@@ -208,8 +230,10 @@ fun RoyalExoVideoPlayer(
 
     DisposableEffect(exoPlayer) {
         onDispose {
-            exoPlayer.stop()
-            exoPlayer.release()
+            try {
+                exoPlayer.stop()
+                exoPlayer.release()
+            } catch (_: Exception) {}
         }
     }
 
@@ -221,24 +245,40 @@ fun RoyalExoVideoPlayer(
             .background(RoyalNight)
             .border(1.5.dp, SovereignGold.copy(alpha = 0.75f), RoundedCornerShape(20.dp)),
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = true
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                }
-            },
-            update = { view ->
-                if (view.player !== exoPlayer) {
-                    view.player = exoPlayer
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (playbackError != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = playbackError.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ChampagneGold,
+                )
+            }
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    val pv = LayoutInflater.from(ctx).inflate(R.layout.royal_player_view, null, false) as PlayerView
+                    pv.apply {
+                        player = exoPlayer
+                        useController = true
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { view ->
+                    if (view.player !== exoPlayer) {
+                        view.player = exoPlayer
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         if (watermarked) {
             Surface(

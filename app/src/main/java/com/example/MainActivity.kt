@@ -2,30 +2,46 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.outlined.WorkspacePremium
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -34,17 +50,26 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -65,6 +90,7 @@ import com.example.model.VideoQuality
 import com.example.ui.DataUiState
 import com.example.ui.KingViewModel
 import com.example.ui.components.AdminPasswordDialog
+import com.example.ui.components.KingIcons
 import com.example.ui.components.RoyalCrownTopBar
 import com.example.ui.screens.AboutDeveloperScreen
 import com.example.ui.screens.AdminPanelScreen
@@ -74,6 +100,8 @@ import com.example.ui.screens.SettingsMenuScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.screens.TemplatesScreen
 import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.GoldBorderSubtle
+import com.example.ui.theme.IvoryText
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.RoyalNight
 import com.example.ui.theme.RoyalObsidian
@@ -99,10 +127,10 @@ private data class TopTab(
 )
 
 private val TOP_TABS = listOf(
-    TopTab(StudioRoute, "Studio", Icons.Filled.Movie, Icons.Outlined.Movie),
-    TopTab(TemplatesRoute, "Templates", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
-    TopTab(MyVideosRoute, "My Videos", Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-    TopTab(PlansRoute, "Plans", Icons.Filled.WorkspacePremium, Icons.Outlined.WorkspacePremium),
+    TopTab(StudioRoute, "Studio", KingIcons.Movie, KingIcons.OutlinedMovie),
+    TopTab(TemplatesRoute, "Templates", KingIcons.AutoAwesome, KingIcons.OutlinedAutoAwesome),
+    TopTab(MyVideosRoute, "My Videos", KingIcons.VideoLibrary, KingIcons.OutlinedVideoLibrary),
+    TopTab(PlansRoute, "Plans", KingIcons.WorkspacePremium, KingIcons.OutlinedWorkspacePremium),
     TopTab(SettingsRoute, "Menu", Icons.Filled.Menu, Icons.Outlined.Menu),
 )
 
@@ -202,6 +230,8 @@ private fun SyedVeoKingMainShell(
 
     var showAdminDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
 
     LaunchedEffect(bannerMessage) {
         val msg = bannerMessage
@@ -224,20 +254,64 @@ private fun SyedVeoKingMainShell(
         )
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+    BackHandler(enabled = drawerState.isOpen) {
+        drawerScope.launch { drawerState.close() }
+    }
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (useNavRail && isTopTab) {
-                NavigationRail(
-                    containerColor = RoyalNight,
-                    contentColor = SovereignGold,
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = isTopTab,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = RoyalNight,
+                drawerContentColor = IvoryText,
+                modifier = Modifier.width(292.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    // Drawer Royal Crown Header
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_crown_logo_1797328595261),
+                            contentDescription = "SYED VEO KING",
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, SovereignGold, CircleShape),
+                            contentScale = ContentScale.Crop,
+                        )
+                        Column {
+                            Text(
+                                text = "SYED VEO KING",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SovereignGold,
+                            )
+                            Text(
+                                text = "$formattedPhone • ${profile.subscriptionPlan.id}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ChampagneGold,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = com.example.ui.theme.GoldBorderSubtle)
+
                     TOP_TABS.forEach { tab ->
                         val selected = currentDest?.hasRoute(tab.route::class) == true
-                        NavigationRailItem(
+                        NavigationDrawerItem(
                             selected = selected,
                             onClick = {
+                                drawerScope.launch { drawerState.close() }
                                 navController.navigate(tab.route) {
                                     popUpTo(navController.graph.findStartDestination().id) {
                                         saveState = true
@@ -253,40 +327,147 @@ private fun SyedVeoKingMainShell(
                                 )
                             },
                             label = { Text(tab.label) },
-                            colors = NavigationRailItemDefaults.colors(
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = RoyalSurfaceElevated,
+                                unselectedContainerColor = Color.Transparent,
                                 selectedIconColor = SovereignGold,
                                 selectedTextColor = SovereignGold,
-                                indicatorColor = RoyalSurfaceElevated,
                                 unselectedIconColor = MutedSilver,
-                                unselectedTextColor = MutedSilver,
+                                unselectedTextColor = IvoryText,
                             ),
                         )
                     }
+
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            drawerScope.launch { drawerState.close() }
+                            navController.navigate(AboutDeveloperRoute)
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "About Developer",
+                            )
+                        },
+                        label = { Text("About Developer") },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = Color.Transparent,
+                            unselectedIconColor = ChampagneGold,
+                            unselectedTextColor = ChampagneGold,
+                        ),
+                    )
+
+                    HorizontalDivider(color = com.example.ui.theme.GoldBorderSubtle)
+
+                    // Prominent ADMIN Button in Side Menu
+                    Surface(
+                        onClick = {
+                            drawerScope.launch { drawerState.close() }
+                            showAdminDialog = true
+                        },
+                        color = RoyalSurfaceElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, SovereignGold),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("side_menu_admin_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(
+                                imageVector = KingIcons.AdminPanelSettings,
+                                contentDescription = "ADMIN",
+                                tint = SovereignGold,
+                                modifier = Modifier.size(26.dp),
+                            )
+                            Column {
+                                Text(
+                                    text = "ADMIN",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = SovereignGold,
+                                )
+                                Text(
+                                    text = "Orders • APPROVE / REJECT",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGold,
+                                )
+                            }
+                        }
+                    }
                 }
             }
+        },
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 600.dp
 
-            Scaffold(
-                containerColor = RoyalObsidian,
-                contentWindowInsets = WindowInsets.navigationBars,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                topBar = {
-                    if (isTopTab) {
-                        RoyalCrownTopBar(
-                            plan = profile.subscriptionPlan,
-                            remainingToday = remainingToday,
-                            onPlanClick = {
-                                navController.navigate(PlansRoute) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useNavRail && isTopTab) {
+                    NavigationRail(
+                        containerColor = RoyalNight,
+                        contentColor = SovereignGold,
+                    ) {
+                        TOP_TABS.forEach { tab ->
+                            val selected = currentDest?.hasRoute(tab.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            onHiddenAdminTrigger = { showAdminDialog = true },
-                        )
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label,
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = SovereignGold,
+                                    selectedTextColor = SovereignGold,
+                                    indicatorColor = RoyalSurfaceElevated,
+                                    unselectedIconColor = MutedSilver,
+                                    unselectedTextColor = MutedSilver,
+                                ),
+                            )
+                        }
                     }
-                },
+                }
+
+                Scaffold(
+                    containerColor = RoyalObsidian,
+                    contentWindowInsets = WindowInsets.navigationBars,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    topBar = {
+                        if (isTopTab) {
+                            RoyalCrownTopBar(
+                                plan = profile.subscriptionPlan,
+                                remainingToday = remainingToday,
+                                onPlanClick = {
+                                    navController.navigate(PlansRoute) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                onOpenSideMenu = {
+                                    drawerScope.launch { drawerState.open() }
+                                },
+                                onHiddenAdminTrigger = { showAdminDialog = true },
+                            )
+                        }
+                    },
                 bottomBar = {
                     if (!useNavRail && isTopTab) {
                         NavigationBar(
@@ -462,4 +643,5 @@ private fun SyedVeoKingMainShell(
             }
         }
     }
+}
 }

@@ -24,9 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.UserRepository
 import com.example.model.UserProfile
+import com.example.ui.components.KingIcons
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CrimsonRoyal
 import com.example.ui.theme.GoldBorderSubtle
@@ -304,7 +302,7 @@ fun PhoneAuthScreen(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Filled.PhoneAndroid,
+                                imageVector = KingIcons.PhoneAndroid,
                                 contentDescription = "Mobile Number",
                                 tint = SovereignGold,
                             )
@@ -390,7 +388,7 @@ fun PhoneAuthScreen(
                     .testTag("open_restore_backup_dialog_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Key,
+                    imageVector = KingIcons.Key,
                     contentDescription = "Backup Code",
                     tint = SovereignGold,
                 )

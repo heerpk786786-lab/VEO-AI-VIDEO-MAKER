@@ -12,6 +12,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -216,13 +217,13 @@ class VideoProcessor(private val context: Context) {
         watermarked: Boolean,
         outputFile: File,
     ) {
-        // Encoder surface dimensions divisible by 16 for universal MediaCodec compatibility
-        val width = 544
-        val height = 960
+        // Encoder surface dimensions divisible by 16 for universal MediaCodec compatibility on Android 5.0–6.0.1+
+        val width = 480
+        val height = 848
 
         val targetBytes = quality.targetMbForDuration(durationSeconds) * 1024L * 1024L
         val rawBitrate = ((targetBytes * 8L) / durationSeconds.coerceAtLeast(1)).toInt()
-        val bitrate = rawBitrate.coerceIn(750_000, 6_500_000)
+        val bitrate = rawBitrate.coerceIn(600_000, 3_500_000)
 
         val format = MediaFormat.createVideoFormat(MIME_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -231,8 +232,7 @@ class VideoProcessor(private val context: Context) {
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
 
-        val codec = MediaCodec.createEncoderByType(MIME_AVC)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val codec = createCompatibleAvcEncoder(format)
         val inputSurface = codec.createInputSurface()
         codec.start()
 
@@ -347,6 +347,52 @@ class VideoProcessor(private val context: Context) {
             try { if (muxerStarted) muxer.stop() } catch (_: Exception) {}
             try { muxer.release() } catch (_: Exception) {}
         }
+    }
+
+    private fun createCompatibleAvcEncoder(format: MediaFormat): MediaCodec {
+        try {
+            val defaultCodec = MediaCodec.createEncoderByType(MIME_AVC)
+            try {
+                defaultCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                return defaultCodec
+            } catch (e: Exception) {
+                Log.w(TAG, "Default AVC encoder failed configure on device, trying fallback: ${e.message}")
+                try { defaultCodec.release() } catch (_: Exception) {}
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "createEncoderByType failed, scanning MediaCodecList: ${e.message}")
+        }
+
+        val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { info ->
+                info.isEncoder && info.supportedTypes.any { it.equals(MIME_AVC, ignoreCase = true) }
+            }
+            .sortedByDescending { info ->
+                val name = info.name.lowercase()
+                when {
+                    name.contains("omx.google.h264") || name.contains("c2.android.avc") -> 2
+                    !name.contains("c2.") && !name.contains("omx.") -> 1
+                    else -> 0
+                }
+            }
+
+        var lastError: Exception? = null
+        for (info in codecInfos) {
+            var candidate: MediaCodec? = null
+            try {
+                val caps = info.getCapabilitiesForType(MIME_AVC)
+                if (MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface !in caps.colorFormats) {
+                    continue
+                }
+                candidate = MediaCodec.createByCodecName(info.name)
+                candidate.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                return candidate
+            } catch (e: Exception) {
+                lastError = e
+                try { candidate?.release() } catch (_: Exception) {}
+            }
+        }
+        throw lastError ?: IllegalStateException("No compatible H.264 encoder found on this device")
     }
 
     private fun prepareSlides(sourceBitmaps: List<Bitmap>, width: Int, height: Int): List<Bitmap> {

@@ -19,10 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ViralTemplatesData
 import com.example.model.ViralTemplate
+import com.example.ui.components.KingIcons
 import com.example.ui.components.RoyalSectionTitle
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.GoldBorderSubtle
@@ -150,7 +147,7 @@ fun TemplatesScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Timer,
+                                            imageVector = KingIcons.Timer,
                                             contentDescription = null,
                                             tint = SovereignGold,
                                             modifier = Modifier.size(14.dp),
@@ -185,7 +182,7 @@ fun TemplatesScreen(
                                     .height(48.dp)
                                     .testTag("template_generate_${template.id}"),
                             ) {
-                                Icon(Icons.Filled.Bolt, contentDescription = null)
+                                Icon(KingIcons.Bolt, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "1-Click Generate (${template.recommendedSeconds}s HD)",

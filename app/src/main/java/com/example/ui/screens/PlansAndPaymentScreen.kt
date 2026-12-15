@@ -4,10 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
+import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -33,11 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -72,6 +66,7 @@ import com.example.model.PaymentOrder
 import com.example.model.SubscriptionPlan
 import com.example.model.UserProfile
 import com.example.ui.DataUiState
+import com.example.ui.components.KingIcons
 import com.example.ui.components.RoyalSectionTitle
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.ChampagneGold
@@ -109,6 +104,15 @@ fun PlansAndPaymentScreen(
     var transactionId by rememberSaveable { mutableStateOf("") }
     var screenshotBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var restoreCodeInput by rememberSaveable { mutableStateOf("") }
+
+    val legacyReceiptPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = { uri: Uri? ->
+            if (uri != null) {
+                screenshotBitmap = decodeReceiptUri(context, uri)
+            }
+        },
+    )
 
     val receiptPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -155,7 +159,7 @@ fun PlansAndPaymentScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Filled.Key,
+                                    imageVector = KingIcons.Key,
                                     contentDescription = null,
                                     tint = SovereignGold,
                                     modifier = Modifier.size(18.dp),
@@ -191,7 +195,7 @@ fun PlansAndPaymentScreen(
                                 .testTag("copy_backup_code_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.ContentCopy,
+                                imageVector = KingIcons.ContentCopy,
                                 contentDescription = "Copy Backup Code",
                                 tint = SovereignGold,
                             )
@@ -345,7 +349,7 @@ fun PlansAndPaymentScreen(
                                 modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
+                                    imageVector = KingIcons.ContentCopy,
                                     contentDescription = "Copy Payment Number",
                                     tint = SovereignGold,
                                 )
@@ -356,9 +360,17 @@ fun PlansAndPaymentScreen(
                     // 1. Screenshot Upload
                     OutlinedButton(
                         onClick = {
-                            receiptPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            try {
+                                receiptPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            } catch (_: Exception) {
+                                try {
+                                    legacyReceiptPicker.launch("image/*")
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "Gallery picker unavailable", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         },
                         border = BorderStroke(1.dp, SovereignGold),
                         shape = RoundedCornerShape(14.dp),
@@ -368,7 +380,7 @@ fun PlansAndPaymentScreen(
                             .testTag("upload_receipt_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.AddPhotoAlternate,
+                            imageVector = KingIcons.AddPhotoAlternate,
                             contentDescription = "Upload Screenshot",
                             tint = SovereignGold,
                         )
@@ -587,7 +599,7 @@ fun PlansAndPaymentScreen(
                             .testTag("plans_restore_code_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Key,
+                            imageVector = KingIcons.Key,
                             contentDescription = null,
                             tint = SovereignGold,
                         )
@@ -643,7 +655,7 @@ private fun PlanComparisonCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Filled.WorkspacePremium,
+                        imageVector = KingIcons.WorkspacePremium,
                         contentDescription = null,
                         tint = SovereignGold,
                         modifier = Modifier.size(22.dp),
@@ -704,12 +716,17 @@ private fun PlanComparisonCard(
 
 private fun decodeReceiptUri(context: Context, uri: Uri): Bitmap? {
     return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            ImageDecoder.decodeBitmap(source)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        var sampleSize = 1
+        while (boundsOpts.outWidth / sampleSize > 1080 || boundsOpts.outHeight / sampleSize > 1080) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
         }
     } catch (_: Exception) {
         null

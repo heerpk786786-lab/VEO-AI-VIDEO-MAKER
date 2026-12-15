@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -35,16 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.MusicOff
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -86,6 +78,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.model.UserProfile
+import com.example.ui.components.KingIcons
 import com.example.ui.components.RoyalSectionTitle
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.CrimsonRoyal
@@ -210,7 +203,7 @@ fun SettingsMenuScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Filled.PhoneAndroid,
+                                    imageVector = KingIcons.PhoneAndroid,
                                     contentDescription = "Mobile Profile",
                                     tint = SovereignGold,
                                     modifier = Modifier.size(28.dp),
@@ -232,7 +225,7 @@ fun SettingsMenuScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Filled.WorkspacePremium,
+                                    imageVector = KingIcons.WorkspacePremium,
                                     contentDescription = null,
                                     tint = SovereignGold,
                                     modifier = Modifier.size(16.dp),
@@ -281,7 +274,7 @@ fun SettingsMenuScreen(
                                     modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
+                                        imageVector = KingIcons.ContentCopy,
                                         contentDescription = "Copy Backup Code",
                                         tint = SovereignGold,
                                     )
@@ -334,7 +327,7 @@ fun SettingsMenuScreen(
                         }
                     }
                     Icon(
-                        imageVector = Icons.Filled.ChevronRight,
+                        imageVector = KingIcons.ChevronRight,
                         contentDescription = null,
                         tint = SovereignGold,
                     )
@@ -352,12 +345,58 @@ fun SettingsMenuScreen(
                     .testTag("settings_restore_backup_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Key,
+                    imageVector = KingIcons.Key,
                     contentDescription = "Restore Plan",
                     tint = SovereignGold,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Restore Plan with 6-Digit Backup Code", color = ChampagneGold, fontWeight = FontWeight.Bold)
+            }
+
+            // ADMIN Panel Button
+            Surface(
+                onClick = onHiddenAdminTrigger,
+                color = RoyalSurfaceElevated,
+                border = BorderStroke(1.5.dp, SovereignGold.copy(alpha = 0.85f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("menu_admin_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = KingIcons.AdminPanelSettings,
+                            contentDescription = "ADMIN",
+                            tint = SovereignGold,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Column {
+                            Text(
+                                text = "ADMIN",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SovereignGold,
+                            )
+                            Text(
+                                text = "Orders • APPROVE / REJECT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ChampagneGold,
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = KingIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = SovereignGold,
+                    )
+                }
             }
 
             // Switch Mobile Number (Logout)
@@ -371,7 +410,7 @@ fun SettingsMenuScreen(
                     .testTag("sign_out_button"),
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    imageVector = KingIcons.AutoMirroredLogout,
                     contentDescription = "Switch Mobile Number",
                     tint = CrimsonRoyal,
                 )
@@ -419,10 +458,15 @@ fun AboutDeveloperScreen(
     var isMuted by remember { mutableStateOf(false) }
 
     val mediaPlayer = remember {
-        MediaPlayer.create(context.applicationContext, R.raw.sufi_qawwali)?.apply {
-            isLooping = true
-            setVolume(0.85f, 0.85f)
-            start()
+        try {
+            MediaPlayer.create(context.applicationContext, R.raw.sufi_qawwali)?.apply {
+                isLooping = true
+                setVolume(0.85f, 0.85f)
+                setOnErrorListener { _, _, _ -> true }
+                start()
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -490,6 +534,8 @@ fun AboutDeveloperScreen(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -538,7 +584,7 @@ fun AboutDeveloperScreen(
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
-                        imageVector = if (isMuted) Icons.Filled.MusicOff else Icons.Filled.MusicNote,
+                        imageVector = if (isMuted) KingIcons.MusicOff else KingIcons.MusicNote,
                         contentDescription = if (isMuted) "Unmute Qawwali" else "Mute Qawwali",
                         tint = SovereignGold,
                     )
@@ -637,7 +683,7 @@ fun AboutDeveloperScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.GraphicEq,
+                            imageVector = KingIcons.GraphicEq,
                             contentDescription = null,
                             tint = SovereignGold,
                         )
