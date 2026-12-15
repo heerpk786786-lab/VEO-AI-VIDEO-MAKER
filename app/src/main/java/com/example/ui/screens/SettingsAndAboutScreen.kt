@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.media.MediaPlayer
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -33,12 +37,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MusicOff
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.ui.theme.JetBrainsMonoFamily
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,7 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,12 +81,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
-import com.example.auth.signOutUser
 import com.example.model.UserProfile
 import com.example.ui.components.RoyalSectionTitle
 import com.example.ui.theme.ChampagneGold
@@ -93,13 +104,68 @@ import kotlin.math.sin
 fun SettingsMenuScreen(
     profile: UserProfile,
     onOpenAboutDeveloper: () -> Unit,
+    onRestoreBackupCode: (code: String, onSuccess: () -> Unit) -> Unit,
+    onLogout: () -> Unit,
     onHiddenAdminTrigger: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
     var versionTapCount by remember { mutableIntStateOf(0) }
+    var showRestoreDialog by remember { mutableStateOf(false) }
+    var restoreCodeInput by rememberSaveable { mutableStateOf("") }
+
+    if (showRestoreDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestoreDialog = false },
+            containerColor = RoyalSurface,
+            titleContentColor = SovereignGold,
+            textContentColor = IvoryText,
+            title = { Text("Restore Plan with 6-Digit Code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Apna 6-Digit Backup Code likhen (Example: 884739).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSilver,
+                    )
+                    OutlinedTextField(
+                        value = restoreCodeInput,
+                        onValueChange = { restoreCodeInput = it.filter(Char::isDigit).take(6) },
+                        label = { Text("6-Digit Backup Code") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SovereignGold,
+                            unfocusedBorderColor = GoldBorderSubtle,
+                            focusedTextColor = IvoryText,
+                            unfocusedTextColor = IvoryText,
+                            focusedLabelColor = SovereignGold,
+                            unfocusedLabelColor = MutedSilver,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = restoreCodeInput.length == 6,
+                    onClick = {
+                        onRestoreBackupCode(restoreCodeInput) {
+                            restoreCodeInput = ""
+                            showRestoreDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SovereignGold, contentColor = RoyalObsidian),
+                ) {
+                    Text("RESTORE", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreDialog = false }) {
+                    Text("Cancel", color = MutedSilver)
+                }
+            },
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -117,7 +183,7 @@ fun SettingsMenuScreen(
         ) {
             RoyalSectionTitle(
                 title = "App Menu & Settings",
-                subtitle = "Account, Developer Tribute & Preferences",
+                subtitle = "Mobile ID, Backup Code & Developer Tribute",
             )
 
             // Account Card
@@ -126,53 +192,101 @@ fun SettingsMenuScreen(
                 border = BorderStroke(1.dp, GoldBorderSubtle),
                 shape = RoundedCornerShape(20.dp),
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Surface(
-                        color = SovereignGold.copy(alpha = 0.2f),
-                        shape = CircleShape,
-                        border = BorderStroke(1.5.dp, SovereignGold),
-                        modifier = Modifier.size(52.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Person,
-                                contentDescription = "Profile",
-                                tint = SovereignGold,
-                                modifier = Modifier.size(28.dp),
+                        Surface(
+                            color = SovereignGold.copy(alpha = 0.2f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.5.dp, SovereignGold),
+                            modifier = Modifier.size(52.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhoneAndroid,
+                                    contentDescription = "Mobile Profile",
+                                    tint = SovereignGold,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = profile.phoneNumber.ifBlank { profile.userId },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = IvoryText,
                             )
+                            Text(
+                                text = "User ID: ${profile.userId}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MutedSilver,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = SovereignGold,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${profile.subscriptionPlan.title} • ${profile.totalVideosGenerated} Videos Created",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGold,
+                                )
+                            }
                         }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = profile.displayName.ifBlank { "Royal Creator" },
-                            style = MaterialTheme.typography.titleLarge,
-                            color = IvoryText,
-                        )
-                        Text(
-                            text = profile.email,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSilver,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.WorkspacePremium,
-                                contentDescription = null,
-                                tint = SovereignGold,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${profile.subscriptionPlan.title} • ${profile.totalVideosGenerated} Videos Created",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ChampagneGold,
-                            )
+
+                    if (profile.backupCode.isNotBlank()) {
+                        Surface(
+                            color = RoyalNight,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "6-DIGIT BACKUP CODE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ChampagneGold,
+                                    )
+                                    Text(
+                                        text = profile.backupCode,
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        color = SovereignGold,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Backup Code", profile.backupCode))
+                                        Toast.makeText(context, "Copied ${profile.backupCode}", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy Backup Code",
+                                        tint = SovereignGold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -227,11 +341,28 @@ fun SettingsMenuScreen(
                 }
             }
 
-            // Sign Out Button
+            // Restore Plan via 6-Digit Backup Code
             OutlinedButton(
-                onClick = {
-                    signOutUser(credentialManager, scope)
-                },
+                onClick = { showRestoreDialog = true },
+                border = BorderStroke(1.dp, SovereignGold),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("settings_restore_backup_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Key,
+                    contentDescription = "Restore Plan",
+                    tint = SovereignGold,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Restore Plan with 6-Digit Backup Code", color = ChampagneGold, fontWeight = FontWeight.Bold)
+            }
+
+            // Switch Mobile Number (Logout)
+            OutlinedButton(
+                onClick = onLogout,
                 border = BorderStroke(1.dp, CrimsonRoyal.copy(alpha = 0.7f)),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -241,11 +372,11 @@ fun SettingsMenuScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = "Sign Out",
+                    contentDescription = "Switch Mobile Number",
                     tint = CrimsonRoyal,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Sign Out", color = CrimsonRoyal, fontWeight = FontWeight.Bold)
+                Text("Switch Mobile Number", color = CrimsonRoyal, fontWeight = FontWeight.Bold)
             }
 
             Spacer(modifier = Modifier.height(24.dp))

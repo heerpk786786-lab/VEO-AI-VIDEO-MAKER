@@ -35,7 +35,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -57,10 +56,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.auth.AuthScreen
+import com.example.auth.PhoneAuthScreen
+import com.example.auth.PhoneSessionStore
 import com.example.core.configureAppCheck
 import com.example.data.UserRepository
-import com.example.model.GenerationUiState
 import com.example.model.UserProfile
 import com.example.model.VideoQuality
 import com.example.ui.DataUiState
@@ -81,9 +80,6 @@ import com.example.ui.theme.RoyalObsidian
 import com.example.ui.theme.RoyalSurfaceElevated
 import com.example.ui.theme.SovereignGold
 import com.example.ui.theme.SyedVeoKingTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.serialization.Serializable
 
@@ -133,25 +129,27 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    val context = LocalContext.current
+    var currentPhoneUserId by remember {
+        mutableStateOf(PhoneSessionStore.getSavedPhoneUserId(context))
     }
 
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    val activePhoneId = currentPhoneUserId
+    if (activePhoneId.isNullOrBlank()) {
+        PhoneAuthScreen(
+            onLoginSuccess = { profile ->
+                PhoneSessionStore.savePhoneUserId(context, profile.userId)
+                currentPhoneUserId = profile.userId
+            }
+        )
     } else {
-        key(user.uid) {
+        key(activePhoneId) {
             SyedVeoKingMainShell(
-                currentUserId = user.uid,
-                userDisplayName = user.displayName.orEmpty().ifBlank { "Royal Creator" },
-                userEmail = user.email.orEmpty(),
+                currentUserId = activePhoneId,
+                onLogout = {
+                    PhoneSessionStore.clearSession(context)
+                    currentPhoneUserId = null
+                },
             )
         }
     }
@@ -160,8 +158,7 @@ fun AppContent() {
 @Composable
 private fun SyedVeoKingMainShell(
     currentUserId: String,
-    userDisplayName: String,
-    userEmail: String,
+    onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
     val viewModel: KingViewModel = viewModel(
@@ -174,8 +171,6 @@ private fun SyedVeoKingMainShell(
                 KingViewModel(
                     repository = UserRepository(db),
                     currentUserId = currentUserId,
-                    userDisplayName = userDisplayName,
-                    userEmail = userEmail,
                 )
             }
         },
@@ -189,8 +184,14 @@ private fun SyedVeoKingMainShell(
     val globalStats by viewModel.globalStats.collectAsStateWithLifecycle()
     val bannerMessage by viewModel.bannerMessage.collectAsStateWithLifecycle()
 
+    val formattedPhone = PhoneSessionStore.formatPhoneForDisplay(currentUserId)
     val profile = (profileState as? DataUiState.Success)?.data
-        ?: UserProfile(id = currentUserId, userId = currentUserId, displayName = userDisplayName, email = userEmail)
+        ?: UserProfile(
+            id = currentUserId,
+            userId = currentUserId,
+            phoneNumber = formattedPhone,
+            displayName = formattedPhone,
+        )
     val remainingToday = viewModel.remainingDailyVideos(profile)
 
     val navController = rememberNavController()
@@ -418,6 +419,9 @@ private fun SyedVeoKingMainShell(
                                         onSuccess = onSuccess,
                                     )
                                 },
+                                onRestoreBackupCode = { code, onSuccess ->
+                                    viewModel.restorePlanWithBackupCode(code, onSuccess)
+                                },
                             )
                         }
 
@@ -427,6 +431,10 @@ private fun SyedVeoKingMainShell(
                                 onOpenAboutDeveloper = {
                                     navController.navigate(AboutDeveloperRoute)
                                 },
+                                onRestoreBackupCode = { code, onSuccess ->
+                                    viewModel.restorePlanWithBackupCode(code, onSuccess)
+                                },
+                                onLogout = onLogout,
                                 onHiddenAdminTrigger = { showAdminDialog = true },
                             )
                         }

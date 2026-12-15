@@ -130,9 +130,11 @@ enum class OrderStatus(val id: String) {
 data class UserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val phoneNumber: String = "",
     val displayName: String = "",
     val email: String = "",
     val plan: String = SubscriptionPlan.FREE.id,
+    val backupCode: String = "",
     val dailyQuotaDate: String = "",
     val dailyVideosUsed: Long = 0L,
     val totalVideosGenerated: Long = 0L,
@@ -182,6 +184,19 @@ data class PaymentOrder(
     val screenshotBase64: String = "",
     val status: String = OrderStatus.PENDING.id,
     val adminNote: String = "",
+    val backupCode: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BackupCodeRecord(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val userId: String = "",
+    val plan: String = SubscriptionPlan.PRO.id,
+    val orderId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )

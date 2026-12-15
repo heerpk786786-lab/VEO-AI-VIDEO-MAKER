@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.auth.PhoneSessionStore
 import com.example.data.UserRepository
 import com.example.model.AppStats
 import com.example.model.GeneratedVideoRecord
@@ -41,8 +42,6 @@ sealed interface DataUiState<out T> {
 class KingViewModel(
     private val repository: UserRepository,
     val currentUserId: String,
-    val userDisplayName: String,
-    val userEmail: String,
 ) : ViewModel() {
 
     val userProfileState: StateFlow<DataUiState<UserProfile>> = repository.observeUserProfile(currentUserId)
@@ -89,9 +88,6 @@ class KingViewModel(
     private val _adminUnlocked = MutableStateFlow(false)
     val adminUnlocked: StateFlow<Boolean> = _adminUnlocked.asStateFlow()
 
-    private val _isFirestoreAdmin = MutableStateFlow(false)
-    val isFirestoreAdmin: StateFlow<Boolean> = _isFirestoreAdmin.asStateFlow()
-
     private val _adminOrders = MutableStateFlow<DataUiState<List<PaymentOrder>>>(DataUiState.Loading)
     val adminOrders: StateFlow<DataUiState<List<PaymentOrder>>> = _adminOrders.asStateFlow()
 
@@ -103,7 +99,7 @@ class KingViewModel(
 
     init {
         viewModelScope.launch {
-            repository.ensureUserProfile(currentUserId, userDisplayName, userEmail)
+            repository.ensureUserProfile(currentUserId)
         }
     }
 
@@ -127,8 +123,16 @@ class KingViewModel(
         referenceBitmap: Bitmap?,
         template: ViralTemplate? = null,
     ): Boolean {
+        val formatted = PhoneSessionStore.formatPhoneForDisplay(currentUserId)
         val profile = (userProfileState.value as? DataUiState.Success)?.data
-            ?: UserProfile(id = currentUserId, userId = currentUserId, plan = SubscriptionPlan.FREE.id, dailyQuotaDate = repository.todayDateKey())
+            ?: UserProfile(
+                id = currentUserId,
+                userId = currentUserId,
+                phoneNumber = formatted,
+                displayName = formatted,
+                plan = SubscriptionPlan.FREE.id,
+                dailyQuotaDate = repository.todayDateKey(),
+            )
         val plan = profile.subscriptionPlan
         val remaining = remainingDailyVideos(profile)
         if (remaining <= 0) {
@@ -142,7 +146,6 @@ class KingViewModel(
             return false
         }
 
-        // Persist reference image to cache file for WorkManager continuity if app is closed
         var refPath: String? = null
         if (referenceBitmap != null) {
             VideoGenerationCoordinator.setPendingReferenceBitmap(referenceBitmap)
@@ -201,11 +204,11 @@ class KingViewModel(
             _bannerMessage.value = "Please upload payment receipt screenshot."
             return
         }
+        val formatted = PhoneSessionStore.formatPhoneForDisplay(currentUserId)
         viewModelScope.launch {
             val res = repository.submitPaymentOrder(
                 userId = currentUserId,
-                userName = userDisplayName,
-                userEmail = userEmail,
+                userName = formatted,
                 requestedPlan = requestedPlan,
                 paymentMethod = paymentMethod,
                 senderNumber = senderNumber,
@@ -217,6 +220,24 @@ class KingViewModel(
                 onSuccess()
             } else {
                 _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to submit order"
+            }
+        }
+    }
+
+    fun restorePlanWithBackupCode(
+        code: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val res = repository.restoreByBackupCode(
+                rawCode = code,
+                targetPhoneUserId = currentUserId,
+            )
+            res.onSuccess { restored ->
+                _bannerMessage.value = "${restored.subscriptionPlan.title} restored with Backup Code ${restored.backupCode}!"
+                onSuccess()
+            }.onFailure { err ->
+                _bannerMessage.value = err.localizedMessage ?: "Invalid 6-Digit Backup Code"
             }
         }
     }
@@ -236,14 +257,6 @@ class KingViewModel(
 
     private fun startAdminListeners() {
         viewModelScope.launch {
-            val isFsAdmin = repository.checkIsFirestoreAdmin()
-            _isFirestoreAdmin.value = isFsAdmin
-            if (!isFsAdmin) {
-                _adminOrders.value = DataUiState.Error(
-                    "Admin Firestore permission requires signing in with the Admin Google account (heerpk786786@gmail.com)."
-                )
-                return@launch
-            }
             launch {
                 repository.observeAllOrdersForAdmin()
                     .map<List<PaymentOrder>, DataUiState<List<PaymentOrder>>> { DataUiState.Success(it) }
@@ -253,7 +266,7 @@ class KingViewModel(
                             .firstOrNull()
                         if (fsErr == null && error is CancellationException) throw error
                         val root = fsErr ?: error
-                        emit(DataUiState.Error(root.message ?: "Admin access denied"))
+                        emit(DataUiState.Error(root.message ?: "Admin orders load failed"))
                     }
                     .collect { _adminOrders.value = it }
             }
@@ -270,10 +283,10 @@ class KingViewModel(
     fun approveOrder(order: PaymentOrder) {
         viewModelScope.launch {
             val res = repository.approveOrder(order)
-            _bannerMessage.value = if (res.isSuccess) {
-                "Order ${order.transactionId} APPROVED — User upgraded to ${order.requestedPlan}!"
-            } else {
-                res.exceptionOrNull()?.localizedMessage ?: "Approve failed"
+            res.onSuccess { backupCode ->
+                _bannerMessage.value = "Order APPROVED! ${order.requestedPlan} activated • Backup Code: $backupCode"
+            }.onFailure { err ->
+                _bannerMessage.value = err.localizedMessage ?: "Approve failed"
             }
         }
     }

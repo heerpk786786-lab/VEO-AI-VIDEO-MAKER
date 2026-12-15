@@ -30,7 +30,6 @@ import com.example.model.GeneratedVideoRecord
 import com.example.model.GenerationUiState
 import com.example.model.SubscriptionPlan
 import com.example.model.VideoQuality
-import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -342,8 +341,8 @@ class VideoGenerationWorker(
                 templateName = templateName,
             )
 
-            // Persist to Firestore when signed in
-            if (userId.isNotBlank() && FirebaseAuth.getInstance().currentUser?.uid == userId) {
+            // Persist to Firestore for the logged-in mobile user ID
+            if (userId.isNotBlank()) {
                 val dbId = applicationContext.getString(R.string.firestore_database_id)
                 val repo = UserRepository(FirebaseFirestore.getInstance(dbId))
                 repo.saveGeneratedVideoAndIncrementQuota(userId, finalVideoId, record)

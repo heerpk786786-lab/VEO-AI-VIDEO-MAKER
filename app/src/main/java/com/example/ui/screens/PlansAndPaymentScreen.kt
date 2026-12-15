@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -99,6 +100,7 @@ fun PlansAndPaymentScreen(
         screenshotBitmap: Bitmap?,
         onSuccess: () -> Unit,
     ) -> Unit,
+    onRestoreBackupCode: (code: String, onSuccess: () -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     var selectedPlanToBuy by rememberSaveable { mutableStateOf(SubscriptionPlan.PRO) }
@@ -106,6 +108,7 @@ fun PlansAndPaymentScreen(
     var senderNumber by rememberSaveable { mutableStateOf("") }
     var transactionId by rememberSaveable { mutableStateOf("") }
     var screenshotBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var restoreCodeInput by rememberSaveable { mutableStateOf("") }
 
     val receiptPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -132,8 +135,70 @@ fun PlansAndPaymentScreen(
         ) {
             RoyalSectionTitle(
                 title = "Royal Plans & Upgrade",
-                subtitle = "Current Active Plan: ${profile.subscriptionPlan.title}",
+                subtitle = "Mobile ID: ${profile.phoneNumber.ifBlank { profile.userId }} • ${profile.subscriptionPlan.title}",
             )
+
+            if (profile.backupCode.isNotBlank()) {
+                Surface(
+                    color = RoyalNight,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.5.dp, SovereignGold),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("active_backup_code_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Filled.Key,
+                                    contentDescription = null,
+                                    tint = SovereignGold,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "YOUR UNIQUE 6-DIGIT BACKUP CODE",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ChampagneGold,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = profile.backupCode,
+                                style = MaterialTheme.typography.displayMedium,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = SovereignGold,
+                            )
+                            Text(
+                                text = "Save this code to restore your ${profile.subscriptionPlan.title} on any device.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MutedSilver,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("SYED VEO KING Backup Code", profile.backupCode))
+                                Toast.makeText(context, "Backup Code ${profile.backupCode} copied!", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("copy_backup_code_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = "Copy Backup Code",
+                                tint = SovereignGold,
+                            )
+                        }
+                    }
+                }
+            }
 
             // 3 Plan Cards
             PlanComparisonCard(
@@ -438,6 +503,14 @@ fun PlansAndPaymentScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MutedSilver,
                                 )
+                                if (order.backupCode.isNotBlank()) {
+                                    Text(
+                                        text = "Backup Code: ${order.backupCode}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontFamily = JetBrainsMonoFamily,
+                                        color = SovereignGold,
+                                    )
+                                }
                             }
                             Surface(
                                 color = statusColor.copy(alpha = 0.16f),
@@ -455,6 +528,79 @@ fun PlansAndPaymentScreen(
                     }
                 }
             }
+
+            // Restore Plan with 6-Digit Backup Code
+            Card(
+                colors = CardDefaults.cardColors(containerColor = RoyalSurface),
+                border = BorderStroke(1.dp, GoldBorderSubtle),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Restore Plan with 6-Digit Backup Code",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = SovereignGold,
+                    )
+                    Text(
+                        text = "Changed phone or number? Enter your unique 6-digit Backup Code (e.g. 884739) to restore PRO or KING immediately.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSilver,
+                    )
+                    OutlinedTextField(
+                        value = restoreCodeInput,
+                        onValueChange = { raw ->
+                            restoreCodeInput = raw.filter { it.isDigit() }.take(6)
+                        },
+                        label = { Text("Enter 6-Digit Backup Code") },
+                        placeholder = { Text("884739", color = MutedSilver.copy(alpha = 0.6f)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SovereignGold,
+                            unfocusedBorderColor = GoldBorderSubtle,
+                            focusedTextColor = IvoryText,
+                            unfocusedTextColor = IvoryText,
+                            focusedLabelColor = SovereignGold,
+                            unfocusedLabelColor = MutedSilver,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("plans_restore_code_input"),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            onRestoreBackupCode(restoreCodeInput) {
+                                restoreCodeInput = ""
+                            }
+                        },
+                        enabled = restoreCodeInput.length == 6,
+                        border = BorderStroke(1.dp, SovereignGold),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("plans_restore_code_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = null,
+                            tint = SovereignGold,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "RESTORE MY PLAN",
+                            color = SovereignGold,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
         }
     }

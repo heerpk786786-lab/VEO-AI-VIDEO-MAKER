@@ -2,20 +2,22 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "User subscription plan and daily video generation quota state",
+      "description": "User subscription plan, mobile phone userId, backup code, and daily video quota state",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID" },
-        "displayName": { "type": "string", "description": "User display name" },
-        "email": { "type": "string", "description": "User email" },
+        "userId": { "type": "string", "description": "Normalized mobile number ID e.g. 03001234567" },
+        "phoneNumber": { "type": "string", "description": "Formatted mobile number e.g. 0300-1234567" },
+        "displayName": { "type": "string", "description": "User display label" },
+        "email": { "type": "string", "description": "Optional legacy field (empty string)" },
         "plan": { "type": "string", "enum": ["FREE", "PRO", "KING"], "description": "Subscription tier" },
+        "backupCode": { "type": "string", "description": "Unique 6-digit plan backup/restore code or empty string" },
         "dailyQuotaDate": { "type": "string", "description": "Current quota date YYYY-MM-DD" },
         "dailyVideosUsed": { "type": "integer", "description": "Videos generated today" },
         "totalVideosGenerated": { "type": "integer", "description": "Lifetime videos generated" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
-      "required": ["userId", "displayName", "email", "plan", "dailyQuotaDate", "dailyVideosUsed", "totalVideosGenerated", "createdAt", "updatedAt"]
+      "required": ["userId", "phoneNumber", "displayName", "email", "plan", "backupCode", "dailyQuotaDate", "dailyVideosUsed", "totalVideosGenerated", "createdAt", "updatedAt"]
     },
     "GeneratedVideo": {
       "title": "GeneratedVideo",
@@ -59,10 +61,25 @@
         "screenshotBase64": { "type": "string" },
         "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
         "adminNote": { "type": "string" },
+        "backupCode": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "userEmail", "userName", "requestedPlan", "amountPkr", "paymentMethod", "receiverNumber", "senderNumber", "transactionId", "screenshotBase64", "status", "adminNote", "createdAt", "updatedAt"]
+      "required": ["userId", "userEmail", "userName", "requestedPlan", "amountPkr", "paymentMethod", "receiverNumber", "senderNumber", "transactionId", "screenshotBase64", "status", "adminNote", "backupCode", "createdAt", "updatedAt"]
+    },
+    "BackupCodeRecord": {
+      "title": "BackupCodeRecord",
+      "description": "Unique 6-digit backup code mapped to a paid PRO/KING user account",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "userId": { "type": "string" },
+        "plan": { "type": "string", "enum": ["PRO", "KING"] },
+        "orderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "userId", "plan", "orderId", "createdAt", "updatedAt"]
     },
     "AppStats": {
       "title": "AppStats",
@@ -75,23 +92,12 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["totalUsers", "totalVideos", "totalOrders", "updatedAt"]
-    },
-    "AdminRecord": {
-      "title": "AdminRecord",
-      "description": "Authorized admin UIDs",
-      "type": "object",
-      "properties": {
-        "email": { "type": "string" },
-        "addedBy": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["email", "addedBy", "createdAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "User profiles, active plan, and daily quota counters"
+      "description": "User profiles keyed by normalized mobile number ID"
     },
     "/users/{userId}/videos/{videoId}": {
       "schema": { "$ref": "#/entities/GeneratedVideo" },
@@ -101,13 +107,13 @@
       "schema": { "$ref": "#/entities/PaymentOrder" },
       "description": "Easypaisa and JazzCash payment verification orders reviewed by Admin"
     },
+    "/backupCodes/{code}": {
+      "schema": { "$ref": "#/entities/BackupCodeRecord" },
+      "description": "Unique 6-digit backup codes issued on plan approval for account/plan restore"
+    },
     "/appStats/{statId}": {
       "schema": { "$ref": "#/entities/AppStats" },
       "description": "Global counters document (global)"
-    },
-    "/admins/{adminUid}": {
-      "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Admin role documents"
     }
   }
 }

@@ -6,10 +6,6 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
     function incoming() {
       return request.resource.data;
     }
@@ -22,25 +18,28 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isAdmin() {
-      return isSignedIn() && (
-        (request.auth.token.email == 'heerpk786786@gmail.com' && request.auth.token.email_verified == true) ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+    function isValidPhoneId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 15 && id.matches('^[0-9]+$');
+    }
+
+    function isValidBackupCodeId(code) {
+      return code is string && code.size() == 6 && code.matches('^[0-9]{6}$');
     }
 
     function isValidUserProfile(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      return isValidPhoneId(data.userId) &&
+        data.phoneNumber is string && data.phoneNumber.size() >= 10 && data.phoneNumber.size() <= 20 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
         data.email is string && data.email.size() <= 150 &&
         data.plan in ['FREE', 'PRO', 'KING'] &&
+        data.backupCode is string && (data.backupCode == '' || isValidBackupCodeId(data.backupCode)) &&
         data.dailyQuotaDate is string && data.dailyQuotaDate.size() >= 8 && data.dailyQuotaDate.size() <= 20 &&
         data.dailyVideosUsed is int && data.dailyVideosUsed >= 0 && data.dailyVideosUsed <= 100000 &&
         data.totalVideosGenerated is int && data.totalVideosGenerated >= 0 && data.totalVideosGenerated <= 10000000;
     }
 
     function isValidVideoRecord(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      return isValidPhoneId(data.userId) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.originalPrompt is string && data.originalPrompt.size() >= 1 && data.originalPrompt.size() <= 2500 &&
         data.englishPrompt is string && data.englishPrompt.size() >= 1 && data.englishPrompt.size() <= 3000 &&
@@ -58,7 +57,7 @@ service cloud.firestore {
     }
 
     function isValidPaymentOrder(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      return isValidPhoneId(data.userId) &&
         data.userEmail is string && data.userEmail.size() <= 150 &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
         ((data.requestedPlan == 'PRO' && data.amountPkr == 499) ||
@@ -69,7 +68,15 @@ service cloud.firestore {
         data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 64 &&
         data.screenshotBase64 is string && data.screenshotBase64.size() >= 10 && data.screenshotBase64.size() <= 650000 &&
         data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
-        data.adminNote is string && data.adminNote.size() <= 300;
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        data.backupCode is string && (data.backupCode == '' || isValidBackupCodeId(data.backupCode));
+    }
+
+    function isValidBackupCodeRecord(data) {
+      return isValidBackupCodeId(data.code) &&
+        isValidPhoneId(data.userId) &&
+        data.plan in ['PRO', 'KING'] &&
+        isValidId(data.orderId);
     }
 
     function isValidAppStats(data) {
@@ -79,97 +86,118 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isSignedIn() &&
-        isValidId(userId) &&
-        request.auth.uid == userId &&
-        incoming().userId == request.auth.uid &&
+      allow get: if isValidPhoneId(userId);
+      allow list: if false;
+      allow create: if isValidPhoneId(userId) &&
+        incoming().userId == userId &&
         incoming().plan == 'FREE' &&
+        incoming().backupCode == '' &&
         incoming().dailyVideosUsed == 0 &&
         incoming().totalVideosGenerated == 0 &&
-        incoming().keys().hasAll(['userId', 'displayName', 'email', 'plan', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'plan', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasAll(['userId', 'phoneNumber', 'displayName', 'email', 'plan', 'backupCode', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'phoneNumber', 'displayName', 'email', 'plan', 'backupCode', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'createdAt', 'updatedAt']) &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
         isValidUserProfile(incoming());
 
-      allow update: if isSignedIn() &&
-        isValidId(userId) &&
+      allow update: if isValidPhoneId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
         (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'dailyQuotaDate', 'dailyVideosUsed', 'updatedAt'])) ||
-          (request.auth.uid == userId &&
-           incoming().plan == existing().plan &&
-           incoming().email == existing().email &&
-           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'updatedAt']))
+          (
+            incoming().plan == existing().plan &&
+            incoming().backupCode == existing().backupCode &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['dailyQuotaDate', 'dailyVideosUsed', 'totalVideosGenerated', 'updatedAt'])
+          ) ||
+          (
+            incoming().plan in ['PRO', 'KING'] &&
+            isValidBackupCodeId(incoming().backupCode) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'backupCode', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/backupCodes/$(incoming().backupCode))
+          )
         );
 
       allow delete: if false;
 
       match /videos/{videoId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(videoId) && (request.auth.uid == userId || isAdmin());
-        allow list: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
-        allow create: if isSignedIn() &&
-          isValidId(userId) &&
+        allow get: if isValidPhoneId(userId) && isValidId(videoId);
+        allow list: if isValidPhoneId(userId);
+        allow create: if isValidPhoneId(userId) &&
           isValidId(videoId) &&
-          request.auth.uid == userId &&
-          incoming().userId == request.auth.uid &&
+          incoming().userId == userId &&
           incoming().keys().hasAll(['userId', 'title', 'originalPrompt', 'englishPrompt', 'durationSeconds', 'quality', 'targetSizeMb', 'actualSizeMb', 'localFilePath', 'watermarked', 'seed', 'characterDescription', 'locationDescription', 'clipCount', 'templateName', 'createdAt', 'updatedAt']) &&
           incoming().keys().hasOnly(['userId', 'title', 'originalPrompt', 'englishPrompt', 'durationSeconds', 'quality', 'targetSizeMb', 'actualSizeMb', 'localFilePath', 'watermarked', 'seed', 'characterDescription', 'locationDescription', 'clipCount', 'templateName', 'createdAt', 'updatedAt']) &&
           incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
           isValidVideoRecord(incoming());
 
-        allow update: if isSignedIn() &&
-          isValidId(userId) &&
+        allow update: if isValidPhoneId(userId) &&
           isValidId(videoId) &&
-          request.auth.uid == userId &&
           isValidVideoRecord(incoming()) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'localFilePath', 'actualSizeMb', 'updatedAt']);
 
-        allow delete: if isSignedIn() && isValidId(userId) && isValidId(videoId) && request.auth.uid == userId;
+        allow delete: if isValidPhoneId(userId) && isValidId(videoId);
       }
     }
 
     match /paymentOrders/{orderId} {
-      allow get: if isSignedIn() && isValidId(orderId) && (isAdmin() || existing().userId == request.auth.uid);
-      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() &&
-        isValidId(orderId) &&
-        incoming().userId == request.auth.uid &&
+      allow get: if isValidId(orderId);
+      allow list: if resource.data.userId is string;
+      allow create: if isValidId(orderId) &&
         incoming().status == 'PENDING' &&
         incoming().adminNote == '' &&
-        incoming().keys().hasAll(['userId', 'userEmail', 'userName', 'requestedPlan', 'amountPkr', 'paymentMethod', 'receiverNumber', 'senderNumber', 'transactionId', 'screenshotBase64', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'userEmail', 'userName', 'requestedPlan', 'amountPkr', 'paymentMethod', 'receiverNumber', 'senderNumber', 'transactionId', 'screenshotBase64', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
+        incoming().backupCode == '' &&
+        incoming().keys().hasAll(['userId', 'userEmail', 'userName', 'requestedPlan', 'amountPkr', 'paymentMethod', 'receiverNumber', 'senderNumber', 'transactionId', 'screenshotBase64', 'status', 'adminNote', 'backupCode', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'userEmail', 'userName', 'requestedPlan', 'amountPkr', 'paymentMethod', 'receiverNumber', 'senderNumber', 'transactionId', 'screenshotBase64', 'status', 'adminNote', 'backupCode', 'createdAt', 'updatedAt']) &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
         isValidPaymentOrder(incoming());
 
-      allow update: if isSignedIn() &&
-        isAdmin() &&
-        isValidId(orderId) &&
+      allow update: if isValidId(orderId) &&
         isValidPaymentOrder(incoming()) &&
         existing().status == 'PENDING' &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'backupCode', 'updatedAt']) &&
+        (
+          (incoming().status == 'APPROVED' && isValidBackupCodeId(incoming().backupCode)) ||
+          (incoming().status == 'REJECTED' && incoming().backupCode == '')
+        );
+
+      allow delete: if false;
+    }
+
+    match /backupCodes/{code} {
+      allow get: if isValidBackupCodeId(code);
+      allow list: if false;
+      allow create: if isValidBackupCodeId(code) &&
+        incoming().code == code &&
+        incoming().keys().hasAll(['code', 'userId', 'plan', 'orderId', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['code', 'userId', 'plan', 'orderId', 'createdAt', 'updatedAt']) &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        isValidBackupCodeRecord(incoming());
+
+      allow update: if isValidBackupCodeId(code) &&
+        isValidBackupCodeRecord(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'plan', 'orderId', 'updatedAt']);
 
       allow delete: if false;
     }
 
     match /appStats/{statId} {
-      allow get: if isSignedIn() && statId == 'global';
+      allow get: if statId == 'global';
       allow list: if false;
-      allow create: if isSignedIn() &&
-        statId == 'global' &&
+      allow create: if statId == 'global' &&
         incoming().keys().hasAll(['totalUsers', 'totalVideos', 'totalOrders', 'updatedAt']) &&
         incoming().keys().hasOnly(['totalUsers', 'totalVideos', 'totalOrders', 'updatedAt']) &&
         isValidAppStats(incoming()) &&
@@ -178,8 +206,7 @@ service cloud.firestore {
         incoming().totalOrders <= 1 &&
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-      allow update: if isSignedIn() &&
-        statId == 'global' &&
+      allow update: if statId == 'global' &&
         isValidAppStats(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['totalUsers', 'totalVideos', 'totalOrders', 'updatedAt']) &&
         incoming().totalUsers >= existing().totalUsers && incoming().totalUsers <= existing().totalUsers + 1 &&
@@ -188,19 +215,6 @@ service cloud.firestore {
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
       allow delete: if false;
-    }
-
-    match /admins/{adminUid} {
-      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() &&
-        isValidId(adminUid) &&
-        incoming().keys().hasAll(['email', 'addedBy', 'createdAt']) &&
-        incoming().keys().hasOnly(['email', 'addedBy', 'createdAt']) &&
-        incoming().email is string && incoming().email.size() <= 150 &&
-        incoming().addedBy is string && incoming().addedBy.size() <= 128 &&
-        incoming().createdAt is timestamp && incoming().createdAt <= request.time;
-      allow delete: if isAdmin() && isValidId(adminUid);
     }
   }
 }

@@ -256,8 +256,9 @@ fun AdminPanelScreen(
                                                     color = SovereignGold,
                                                 )
                                                 Text(
-                                                    text = order.userEmail,
+                                                    text = "User Mobile ID: ${order.userId}",
                                                     style = MaterialTheme.typography.labelSmall,
+                                                    fontFamily = JetBrainsMonoFamily,
                                                     color = MutedSilver,
                                                 )
                                             }
@@ -281,6 +282,23 @@ fun AdminPanelScreen(
                                             fontFamily = JetBrainsMonoFamily,
                                             color = IvoryText,
                                         )
+
+                                        if (order.backupCode.isNotBlank()) {
+                                            Surface(
+                                                color = SovereignGold.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, SovereignGold.copy(alpha = 0.7f)),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    text = "Issued 6-Digit Backup Code: ${order.backupCode}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    color = SovereignGold,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                )
+                                            }
+                                        }
 
                                         if (decodedReceipt != null) {
                                             Image(
