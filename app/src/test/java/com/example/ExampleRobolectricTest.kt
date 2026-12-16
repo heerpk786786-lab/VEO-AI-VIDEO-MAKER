@@ -2,8 +2,10 @@ package com.example
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -45,19 +47,33 @@ class ExampleRobolectricTest {
 
     @Test
     @Config(sdk = [23])
-    fun `android 6_0_1 login opens studio home after splash without crash`() {
+    fun `android 6_0_1 full navigation flow works without crash or blank screen`() {
         composeTestRule.mainClock.advanceTimeBy(2200L)
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("phone_number_input").performTextInput("03001234567")
         composeTestRule.onNodeWithTag("phone_login_button").performClick()
         composeTestRule.waitUntil(timeoutMillis = 6000L) {
-            composeTestRule.onAllNodes(androidx.compose.ui.test.hasTestTag("royal_brand_header"))
+            composeTestRule.onAllNodes(hasTestTag("royal_brand_header"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
 
         composeTestRule.onNodeWithTag("royal_brand_header").assertIsDisplayed()
         composeTestRule.onNodeWithTag("generate_video_button").performScrollTo().assertIsDisplayed()
+
+        // Navigate across Templates, My Videos, Plans, and Menu without crash
+        composeTestRule.onNodeWithTag("bottom_tab_templates").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("bottom_tab_my_videos").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("bottom_tab_plans").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("bottom_tab_menu").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("menu_admin_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("about_developer_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("about_back_button").assertIsDisplayed()
     }
 
     @Test

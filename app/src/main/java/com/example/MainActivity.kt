@@ -142,6 +142,7 @@ private val TOP_TABS = listOf(
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         try {
             enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -149,7 +150,6 @@ class MainActivity : ComponentActivity() {
             )
         } catch (_: Throwable) {
         }
-        super.onCreate(savedInstanceState)
 
         // Zero network, Firebase, or Veo calls on startup — pure offline-safe Compose UI
         setContent {
@@ -523,6 +523,7 @@ private fun SyedVeoKingMainShell(
                                     )
                                 },
                                 label = { Text(tab.label) },
+                                modifier = Modifier.testTag("rail_tab_${tab.label.lowercase().replace(' ', '_')}"),
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = SovereignGold,
                                     selectedTextColor = SovereignGold,
@@ -586,6 +587,7 @@ private fun SyedVeoKingMainShell(
                                         )
                                     },
                                     label = { Text(tab.label) },
+                                    modifier = Modifier.testTag("bottom_tab_${tab.label.lowercase().replace(' ', '_')}"),
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = SovereignGold,
                                         selectedTextColor = ChampagneGold,

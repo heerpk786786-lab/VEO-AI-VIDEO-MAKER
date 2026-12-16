@@ -1,4 +1,4 @@
-name: Build SYED VEO KING Debug APK
+name: Build SYED VEO KING 6.0.1 Release APK
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-debug-apk:
+  build-release-apk:
     runs-on: ubuntu-latest
 
     steps:
@@ -25,8 +25,34 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare debug keystore
+      - name: Configure VEO_API_KEY from GitHub Secrets
+        env:
+          VEO_API_KEY_SECRET: ${{ secrets.VEO_API_KEY }}
         run: |
+          if [ -n "$VEO_API_KEY_SECRET" ]; then
+            printf 'VEO_API_KEY=%s\n' "$VEO_API_KEY_SECRET" > .env
+          fi
+
+      - name: Run Tests & Build Release APK 6.0.1
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD_SECRET: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD_SECRET: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          export STORE_PASSWORD="${STORE_PASSWORD_SECRET:-syedveoking601}"
+          export KEY_PASSWORD="${KEY_PASSWORD_SECRET:-syedveoking601}"
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+          elif [ ! -f my-upload-key.jks ]; then
+            keytool -genkey -v -keystore my-upload-key.jks \
+              -storepass "$STORE_PASSWORD" \
+              -alias upload \
+              -keypass "$KEY_PASSWORD" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=SYED VEO KING,O=SYED TOHEED ALI,C=PK"
+          fi
+
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
@@ -38,14 +64,18 @@ jobs:
             fi
           fi
 
-      - name: Build Debug APK
-        run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug
+          ./gradlew :app:testDebugUnitTest assembleRelease
 
-      - name: Upload Debug APK Artifact
+      - name: Package SYED-VEO-KING-6.0.1.apk
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/SYED-VEO-KING-6.0.1.apk
+          ls -lh dist/SYED-VEO-KING-6.0.1.apk
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: syed-veo-king-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SYED-VEO-KING-6.0.1.apk
+          path: dist/SYED-VEO-KING-6.0.1.apk
           if-no-files-found: error
